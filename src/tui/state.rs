@@ -190,6 +190,7 @@ pub struct AppState {
     pub continue_watching_focus: bool,
     pub continue_watching_landing_state: ListState,
     pub autoplay_next_episode: bool,
+    pub pending_autoplay_resource_index: Option<usize>,
 }
 
 impl Default for AppState {
@@ -338,6 +339,7 @@ impl Default for AppState {
             continue_watching_focus: false,
             continue_watching_landing_state: ListState::default(),
             autoplay_next_episode: true,
+            pending_autoplay_resource_index: None,
         }
     }
 }
@@ -436,6 +438,7 @@ impl AppState {
         self.selected_resources = None;
         self.is_fetching_streams = false;
         self.pending_episode_fetch = None;
+        self.pending_autoplay_resource_index = None;
         self.stream_error = None;
         self.available_seasons.clear();
         self.available_episode_numbers.clear();

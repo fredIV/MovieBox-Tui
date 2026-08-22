@@ -219,6 +219,10 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
         Span::styled("    /toggle-update ", theme.header),
         Span::styled("Toggle Auto Updates on Startup", theme.text),
     ]));
+    help_text.push(Line::from(vec![
+        Span::styled("    /toggle-autoplay", theme.header),
+        Span::styled("Toggle Autoplay Next Episode", theme.text),
+    ]));
     if !state.is_tv_mode && !state.is_addon_mode {
         help_text.push(Line::from(vec![
             Span::styled("    /enable-bdix   ", theme.header),

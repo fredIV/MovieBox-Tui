@@ -18,6 +18,7 @@ pub struct Config {
     pub addons_enabled: bool,
     pub default_player: Option<String>,
     pub download_dir: Option<String>,
+    pub autoplay_next_episode: bool,
 }
 
 impl Default for Config {
@@ -34,6 +35,7 @@ impl Default for Config {
             addons_enabled: false,
             default_player: None,
             download_dir: None,
+            autoplay_next_episode: true,
         }
     }
 }
@@ -139,5 +141,27 @@ pub fn save_addons(addons: &[InstalledAddon]) {
     };
     if let Err(error) = crate::cache::atomic_write_file(&path, json.as_bytes()) {
         log::warn!("failed to write addons config: {error}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_config_missing_fields_default_to_true_not_bool_default() {
+        // An existing user's config.json predating a new bool field must not
+        // silently flip that setting off just because the key is absent.
+        // `#[serde(default)]` at the container level pulls missing fields
+        // from `Config::default()`, not from `bool::default()` (false).
+        let old_config_json = r#"{
+            "active_mode": "streaming",
+            "active_provider": "moviebox"
+        }"#;
+        let parsed: Config = serde_json::from_str(old_config_json).unwrap();
+        assert!(parsed.auto_update);
+        assert!(parsed.streaming_enabled);
+        assert!(parsed.tv_enabled);
+        assert!(parsed.autoplay_next_episode);
     }
 }

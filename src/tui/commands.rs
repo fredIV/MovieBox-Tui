@@ -11,6 +11,7 @@ pub enum SlashCommand {
     Theme,
     Update,
     ToggleUpdate,
+    ToggleAutoplay,
     ClearCache,
     Github,
     EnableBdix,
@@ -34,6 +35,7 @@ pub enum ParsedCommand<'a> {
     Theme,
     Update,
     ToggleUpdate,
+    ToggleAutoplay,
     ClearCache,
     Github,
     EnableBdix,
@@ -47,7 +49,7 @@ pub enum ParsedCommand<'a> {
 }
 
 impl SlashCommand {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::Browse,
         Self::History,
         Self::Favorites,
@@ -57,6 +59,7 @@ impl SlashCommand {
         Self::Theme,
         Self::Update,
         Self::ToggleUpdate,
+        Self::ToggleAutoplay,
         Self::ClearCache,
         Self::Github,
         Self::EnableBdix,
@@ -80,6 +83,7 @@ impl SlashCommand {
             Self::Theme => "/theme",
             Self::Update => "/update",
             Self::ToggleUpdate => "/toggle-update",
+            Self::ToggleAutoplay => "/toggle-autoplay",
             Self::ClearCache => "/clear-cache",
             Self::Github => "/github",
             Self::EnableBdix => "/enable-bdix",
@@ -110,6 +114,13 @@ impl SlashCommand {
             Self::Theme => "Theme picker",
             Self::Update => "Check for newer release",
             Self::ToggleUpdate => "Toggle automatic update checks",
+            Self::ToggleAutoplay => {
+                if state.autoplay_next_episode {
+                    "Disable autoplaying the next episode"
+                } else {
+                    "Enable autoplaying the next episode"
+                }
+            }
             Self::ClearCache => "Clear cached data",
             Self::Github => "Open project repository",
             Self::EnableBdix => "Enable BDIX FTP sources",
@@ -161,6 +172,7 @@ impl SlashCommand {
             | Self::Theme
             | Self::Update
             | Self::ToggleUpdate
+            | Self::ToggleAutoplay
             | Self::ClearCache
             | Self::Github => true,
         }
@@ -233,6 +245,7 @@ impl SlashCommand {
             "/theme" => Some(ParsedCommand::Theme),
             "/update" => Some(ParsedCommand::Update),
             "/toggle-update" => Some(ParsedCommand::ToggleUpdate),
+            "/toggle-autoplay" => Some(ParsedCommand::ToggleAutoplay),
             "/clear-cache" => Some(ParsedCommand::ClearCache),
             "/github" => Some(ParsedCommand::Github),
             "/enable-bdix" => Some(ParsedCommand::EnableBdix),

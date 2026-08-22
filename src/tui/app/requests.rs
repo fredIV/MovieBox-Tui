@@ -1980,6 +1980,16 @@ impl App {
                 self.state
                     .set_status(format!("{} streams available.", count), 150);
 
+                if let Some(target_idx) = self.state.pending_autoplay_resource_index.take() {
+                    if count > 0 {
+                        self.state
+                            .resource_list_state
+                            .select(Some(target_idx.min(count - 1)));
+                        self.action_sender.send(Action::PlayStream(false)).ok();
+                    }
+                    return None;
+                }
+
                 if self.state.is_waiting_for_download_stream {
                     self.state.is_waiting_for_download_stream = false;
 
@@ -2037,6 +2047,7 @@ impl App {
                 self.state.is_loading = false;
                 self.state.is_fetching_streams = false;
                 self.state.selected_resources = None;
+                self.state.pending_autoplay_resource_index = None;
                 log::error!(
                     "episode streams failed ({} s{}e{}): {err}",
                     context.provider.cache_key(),

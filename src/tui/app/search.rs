@@ -171,6 +171,22 @@ impl App {
                 );
                 Some(true)
             }
+            crate::tui::commands::ParsedCommand::ToggleAutoplay => {
+                self.state.autoplay_next_episode = !self.state.autoplay_next_episode;
+                self.persist_config();
+                self.state.search_query.clear();
+                self.state.input_mode = InputMode::Normal;
+                self.state.notify(
+                    NotificationKind::Info,
+                    "Autoplay Next Episode",
+                    if self.state.autoplay_next_episode {
+                        "Enabled"
+                    } else {
+                        "Disabled"
+                    },
+                );
+                Some(true)
+            }
             crate::tui::commands::ParsedCommand::Theme => {
                 self.state.search_query.clear();
                 self.state.input_mode = InputMode::Normal;

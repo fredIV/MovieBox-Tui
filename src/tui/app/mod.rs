@@ -38,6 +38,7 @@ impl App {
 
         let config = crate::tui::config::load();
         state.auto_update = config.auto_update;
+        state.autoplay_next_episode = config.autoplay_next_episode;
         state.last_update_check = config.last_update_check;
         state.bdix_enabled = config.bdix_enabled;
         state.streaming_enabled = config.streaming_enabled;
@@ -142,6 +143,7 @@ impl App {
         };
         let config = crate::tui::config::Config {
             auto_update: self.state.auto_update,
+            autoplay_next_episode: self.state.autoplay_next_episode,
             last_update_check: self.state.last_update_check,
             active_mode: active_mode.to_string(),
             active_provider: self.state.active_provider,

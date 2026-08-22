@@ -104,6 +104,39 @@ impl App {
         })
     }
 
+    /// Mirrors `trigger_episode_fetch`'s index-to-number lookup to find the
+    /// episode after whatever is currently selected: next episode in the
+    /// same season, or episode 1 of the next season.
+    fn compute_next_episode(&self) -> Option<(usize, usize)> {
+        let se_idx = self.state.season_list_state.selected()?;
+        let ep_idx = self.state.episode_list_state.selected()?;
+        let ep_numbers = self.state.available_episode_numbers.get(se_idx)?;
+
+        if ep_idx + 1 < ep_numbers.len() {
+            let season_num = self
+                .state
+                .available_seasons
+                .get(se_idx)?
+                .get("se")?
+                .as_i64()? as usize;
+            return Some((season_num, ep_numbers[ep_idx + 1]));
+        }
+
+        let next_se_idx = se_idx + 1;
+        let next_season_num = self
+            .state
+            .available_seasons
+            .get(next_se_idx)?
+            .get("se")?
+            .as_i64()? as usize;
+        let first_ep = *self
+            .state
+            .available_episode_numbers
+            .get(next_se_idx)?
+            .first()?;
+        Some((next_season_num, first_ep))
+    }
+
     pub(super) fn launch_player(
         &mut self,
         kind: crate::tui::state::PlayerKind,
@@ -152,6 +185,23 @@ impl App {
 
         self.state.is_playing = true;
         self.state.is_resolving_playback = false;
+
+        // Snapshot enough to advance to the next episode on natural
+        // completion, independent of whatever the UI is showing by the time
+        // this episode actually finishes.
+        let is_series = !self.state.available_seasons.is_empty();
+        let autoplay_target = if is_series && self.state.autoplay_next_episode {
+            self.compute_next_episode().map(|(season, episode)| {
+                (
+                    self.state.active_subject_id.clone().unwrap_or_default(),
+                    season,
+                    episode,
+                    self.state.resource_list_state.selected().unwrap_or(0),
+                )
+            })
+        } else {
+            None
+        };
 
         let tracker_opts = history_item.as_ref().map(|item| {
             (
@@ -319,6 +369,21 @@ impl App {
                                             completed,
                                         })
                                         .ok();
+
+                                    if completed
+                                        && !was_replaced
+                                        && let Some((subject_id, season, episode, resource_index)) =
+                                            autoplay_target
+                                    {
+                                        sender
+                                            .send(Action::PlayNextEpisode {
+                                                subject_id,
+                                                season,
+                                                episode,
+                                                resource_index,
+                                            })
+                                            .ok();
+                                    }
                                 }
                             }
                         }
@@ -668,6 +733,38 @@ impl App {
                     return None;
                 }
                 self.launch_player(kind, source.url, source.subtitle, source.headers);
+            }
+            Action::PlayNextEpisode {
+                subject_id,
+                season,
+                episode,
+                resource_index,
+            } => {
+                // Only chase the user if they're still looking at this
+                // series; if they navigated elsewhere while it played, don't
+                // yank them back.
+                if self.state.active_screen != Screen::Details
+                    || self.state.active_subject_id.as_deref() != Some(subject_id.as_str())
+                {
+                    return None;
+                }
+                let season_idx =
+                    self.state.available_seasons.iter().position(|s| {
+                        s.get("se").and_then(|v| v.as_i64()) == Some(season as i64)
+                    })?;
+                let episode_idx = self
+                    .state
+                    .available_episode_numbers
+                    .get(season_idx)
+                    .and_then(|eps| eps.iter().position(|&e| e == episode))?;
+                self.state.season_list_state.select(Some(season_idx));
+                self.state.episode_list_state.select(Some(episode_idx));
+                self.state.pending_autoplay_resource_index = Some(resource_index);
+                self.state.set_status(
+                    format!("Autoplaying next episode: S{season:02}E{episode:02}..."),
+                    150,
+                );
+                self.trigger_episode_fetch();
             }
             Action::MarkWatched(item) => {
                 self.state.history.mark_watched(item);

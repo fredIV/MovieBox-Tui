@@ -107,8 +107,12 @@ impl BrowsePreset {
         }
     }
 
+    /// Whether higher metric values should sort first. True for star
+    /// ratings and Trending's own pre-inverted synthetic rank, but IMDb's
+    /// popularity metric (used by Most Watched) is itself a rank where
+    /// lower means more popular, so it needs the opposite order.
     pub fn descending(self) -> bool {
-        true
+        !matches!(self, Self::MostWatched)
     }
 }
 
@@ -177,5 +181,21 @@ impl Notification {
 
     pub fn expired(&self) -> bool {
         Instant::now() >= self.expires_at
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_most_watched_sorts_ascending_others_descending() {
+        // IMDb's popularity metric is a rank (lower = more popular), unlike
+        // star ratings and Trending's own synthetic rank, so Most Watched
+        // must be the one preset that does not sort descending.
+        assert!(!BrowsePreset::MostWatched.descending());
+        assert!(BrowsePreset::Trending.descending());
+        assert!(BrowsePreset::TopRatedAllTime.descending());
+        assert!(BrowsePreset::TopRatedRecent.descending());
     }
 }

@@ -1172,3 +1172,43 @@ impl App {
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_compare_browse_values_ascending_for_rank_style_metrics() {
+        // Most Watched sorts ascending: a lower IMDb popularity rank (more
+        // popular) must come before a higher one.
+        let more_popular = Some(168.0);
+        let less_popular = Some(5022.0);
+        assert_eq!(
+            compare_browse_values(more_popular, less_popular, false),
+            std::cmp::Ordering::Less
+        );
+    }
+
+    #[test]
+    fn test_compare_browse_values_descending_for_rating_style_metrics() {
+        // Top Rated sorts descending: a higher star rating must come first.
+        let higher_rating = Some(9.0);
+        let lower_rating = Some(5.0);
+        assert_eq!(
+            compare_browse_values(higher_rating, lower_rating, true),
+            std::cmp::Ordering::Less
+        );
+    }
+
+    #[test]
+    fn test_compare_browse_values_known_beats_unknown_either_direction() {
+        assert_eq!(
+            compare_browse_values(Some(1.0), None, false),
+            std::cmp::Ordering::Less
+        );
+        assert_eq!(
+            compare_browse_values(None, Some(1.0), true),
+            std::cmp::Ordering::Greater
+        );
+    }
+}

@@ -514,19 +514,15 @@ impl App {
                         self.state.active_preview_request =
                             self.state.active_preview_request.wrapping_add(1);
                         self.state.search_poster_protocols.clear();
-                        self.state.search_results.clear();
-                        self.state.active_browse_preset = None;
-                        self.state.active_addon_catalog = None;
-                        self.state.browse_metrics.clear();
-                        self.state.search_error = None;
-                        self.state.search_query.clear();
-                        self.state.search_suggestions.clear();
-                        self.state.suggest_index = None;
-                        self.state.search_preview = None;
-                        self.state.preview_loading = false;
-                        self.state.poster_image = None;
-                        self.state.poster_protocol = None;
-                        self.state.search_list_state.select(None);
+                        // Routes through the same reset used elsewhere (e.g.
+                        // opening Favorites) so a homepage/category browse
+                        // (MovieBox curated categories, 4KHDHub genres or Top
+                        // Rated) can't leave `is_homepage_mode` or
+                        // `active_homepage_category` stuck set, which would
+                        // otherwise strand the screen on a stale "No items
+                        // found" view instead of returning to the landing
+                        // cards.
+                        self.state.clear_search_state();
                         self.state.set_status("Search cleared.".to_string(), 150);
                     }
                     Screen::Details => {

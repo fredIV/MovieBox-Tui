@@ -1,6 +1,24 @@
+use moviebox_tui::history::WatchHistoryItem;
 use moviebox_tui::tui::action::Action;
 use moviebox_tui::tui::app::App;
 use moviebox_tui::tui::state::Screen;
+
+fn in_progress_item(subject_id: &str, title: &str) -> WatchHistoryItem {
+    WatchHistoryItem {
+        provider: "moviebox".to_string(),
+        subject_id: subject_id.to_string(),
+        title: title.to_string(),
+        cover_url: None,
+        stype: 1,
+        release_year: "2020".to_string(),
+        season: 1,
+        episode: 3,
+        timestamp: 1000,
+        duration_seconds: Some(3600),
+        progress_seconds: 1800,
+        completed: false,
+    }
+}
 
 fn fixture_category_payload() -> serde_json::Value {
     serde_json::json!({
@@ -190,4 +208,59 @@ async fn test_fourkhdhub_category_failed_sets_error() {
 
     assert!(!app.state().is_loading);
     assert_eq!(app.state().search_error.as_deref(), Some("network error"));
+}
+
+#[tokio::test]
+async fn test_go_back_from_category_browse_clears_homepage_state() {
+    let mut app = App::new();
+    app.handle_action(Action::SelectFourKHdHubCategory("action".to_string()))
+        .await;
+    let request_id = app.state().active_fourkhdhub_request;
+    app.handle_action(Action::FourKHdHubCategoryReady(
+        request_id,
+        fixture_category_payload(),
+    ))
+    .await;
+    assert_eq!(app.state().search_results.len(), 2);
+    assert!(app.state().active_homepage_category.is_some());
+
+    app.handle_action(Action::GoBack).await;
+
+    // Regression: GoBack used to reset active_browse_preset/
+    // active_addon_catalog but not active_homepage_category or
+    // is_homepage_mode, which stranded the screen on a stale
+    // "No items found" view instead of returning to the landing cards.
+    assert!(app.state().active_homepage_category.is_none());
+    assert!(!app.state().is_homepage_mode);
+    assert!(app.state().search_results.is_empty());
+}
+
+#[tokio::test]
+async fn test_continue_watching_removal_still_works_after_returning_from_category_browse() {
+    let mut app = App::new();
+    app.state_mut().history.clear();
+    app.state_mut()
+        .history
+        .recent
+        .push(in_progress_item("mb_cw", "Still Watching"));
+
+    // Browse a category, then back out of it, exercising the exact
+    // navigation path reported as breaking other views.
+    app.handle_action(Action::SelectFourKHdHubCategory("action".to_string()))
+        .await;
+    app.handle_action(Action::GoBack).await;
+
+    assert!(app.state().active_homepage_category.is_none());
+    assert!(!app.state().is_homepage_mode);
+
+    // Continue Watching removal must still work normally afterwards.
+    app.state_mut().continue_watching_focus = true;
+    app.state_mut()
+        .continue_watching_landing_state
+        .select(Some(0));
+    app.handle_action(Action::RemoveContinueWatching).await;
+
+    assert!(app.state().continue_watching_items().is_empty());
+
+    app.state_mut().history.clear();
 }

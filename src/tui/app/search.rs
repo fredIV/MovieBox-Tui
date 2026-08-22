@@ -140,6 +140,14 @@ impl App {
                 self.state.input_mode = InputMode::Normal;
                 Some(true)
             }
+            crate::tui::commands::ParsedCommand::Export(raw_arg) => {
+                self.handle_export(raw_arg);
+                Some(true)
+            }
+            crate::tui::commands::ParsedCommand::Import(raw_arg) => {
+                self.handle_import(raw_arg);
+                Some(true)
+            }
             crate::tui::commands::ParsedCommand::Update => {
                 self.state.search_query.clear();
                 self.state.input_mode = InputMode::Normal;

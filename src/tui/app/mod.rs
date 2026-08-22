@@ -4,6 +4,7 @@ use crate::providers::models::RequestContext;
 use crate::tui::{action::Action, state::AppState, theme::Theme};
 
 mod addons;
+mod backup;
 mod download;
 mod favorites;
 mod keyboard;
@@ -40,6 +41,7 @@ impl App {
         state.auto_update = config.auto_update;
         state.autoplay_next_episode = config.autoplay_next_episode;
         state.last_update_check = config.last_update_check;
+        state.last_episode_check = config.last_episode_check;
         state.bdix_enabled = config.bdix_enabled;
         state.streaming_enabled = config.streaming_enabled;
         state.tv_enabled = config.tv_enabled;
@@ -145,6 +147,7 @@ impl App {
             auto_update: self.state.auto_update,
             autoplay_next_episode: self.state.autoplay_next_episode,
             last_update_check: self.state.last_update_check,
+            last_episode_check: self.state.last_episode_check,
             active_mode: active_mode.to_string(),
             active_provider: self.state.active_provider,
             active_theme: self.state.active_theme_kind.clone(),

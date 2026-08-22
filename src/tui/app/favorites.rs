@@ -25,9 +25,87 @@ impl App {
             Action::OpenFavorite(index) => {
                 self.open_favorite(index);
             }
+            Action::CheckNewEpisodes => {
+                self.start_new_episode_check();
+            }
+            Action::NewEpisodesChecked(results) => {
+                self.apply_new_episode_results(results);
+            }
             _ => return None,
         }
         None
+    }
+
+    fn start_new_episode_check(&mut self) {
+        let series: Vec<(String, ProviderKind, String, String)> = self
+            .state
+            .favorites
+            .items
+            .iter()
+            .filter(|item| item.stype == 2)
+            .filter_map(|item| {
+                let provider = ProviderKind::parse(&item.provider)?;
+                Some((
+                    item.subject_id.clone(),
+                    provider,
+                    item.title.clone(),
+                    item.provider.clone(),
+                ))
+            })
+            .collect();
+        if series.is_empty() {
+            return;
+        }
+
+        let service = self.service.clone();
+        let sender = self.action_sender.clone();
+        tokio::spawn(async move {
+            let mut results = Vec::new();
+            for (subject_id, provider, title, provider_key) in series {
+                if let Ok(payload) = service.details(provider, &subject_id).await {
+                    let total = crate::tui::state::total_episode_count(&payload);
+                    if total > 0 {
+                        results.push(crate::episode_watch::EpisodeCheckResult {
+                            provider: provider_key,
+                            subject_id,
+                            title,
+                            total_episodes: total,
+                        });
+                    }
+                }
+            }
+            sender.send(Action::NewEpisodesChecked(results)).ok();
+        });
+    }
+
+    fn apply_new_episode_results(
+        &mut self,
+        results: Vec<crate::episode_watch::EpisodeCheckResult>,
+    ) {
+        let mut newly_alerted = Vec::new();
+        for result in &results {
+            if let Some(new_count) = self.state.episode_watch.check_and_update(
+                &result.provider,
+                &result.subject_id,
+                result.total_episodes,
+            ) {
+                let key = format!("{}::{}", result.provider, result.subject_id);
+                self.state.new_episode_alerts.insert(key, new_count);
+                newly_alerted.push((result.title.clone(), new_count));
+            }
+        }
+        if !results.is_empty() {
+            self.state.episode_watch.save();
+        }
+        if !newly_alerted.is_empty() {
+            let summary = newly_alerted
+                .iter()
+                .map(|(title, count)| format!("{title} (+{count})"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            self.state
+                .notify(NotificationKind::Info, "New Episodes", summary);
+        }
     }
 
     fn current_favorite_candidate(&self) -> Option<crate::favorites::FavoriteItem> {
@@ -153,6 +231,9 @@ impl App {
         };
         let subject_id = item.subject_id.clone();
         let title = item.title.clone();
+        self.state
+            .new_episode_alerts
+            .remove(&format!("{}::{}", item.provider, item.subject_id));
 
         self.state.active_screen = Screen::Details;
         self.state.active_subject_id = Some(subject_id.clone());

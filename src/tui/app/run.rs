@@ -54,6 +54,12 @@ impl App {
             self.state.manual_update_check = false;
             self.action_sender.send(Action::CheckForUpdates).ok();
         }
+
+        if now.saturating_sub(self.state.last_episode_check) > 3600 {
+            self.state.last_episode_check = now;
+            self.persist_config();
+            self.action_sender.send(Action::CheckNewEpisodes).ok();
+        }
         self.state.active_screen = Screen::Home;
 
         self.state.available_players = crate::tui::player::detect();
@@ -236,7 +242,11 @@ impl App {
                 self.handle_playback(action).await;
             }
 
-            Action::ToggleFavorite | Action::ShowFavorites | Action::OpenFavorite(..) => {
+            Action::ToggleFavorite
+            | Action::ShowFavorites
+            | Action::OpenFavorite(..)
+            | Action::CheckNewEpisodes
+            | Action::NewEpisodesChecked(..) => {
                 self.handle_favorites(action).await;
             }
 

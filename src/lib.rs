@@ -1,6 +1,8 @@
+pub mod backup;
 pub mod cache;
 pub mod config;
 pub mod download;
+pub mod episode_watch;
 pub mod favorites;
 pub mod history;
 pub mod logging;

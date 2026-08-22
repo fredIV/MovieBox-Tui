@@ -462,6 +462,39 @@ pub fn stype(value: &serde_json::Value) -> i64 {
         .unwrap_or(1)
 }
 
+/// Total episode count across all seasons for a series details payload, used
+/// to detect newly-aired episodes. Mirrors the seasons/`maxEp` parsing the
+/// Details screen already does when building its episode list.
+pub fn total_episode_count(payload: &serde_json::Value) -> u64 {
+    if let Some(seasons_arr) = payload
+        .get("seasons")
+        .and_then(|s| s.get("seasons"))
+        .and_then(|s| s.as_array())
+        .filter(|a| !a.is_empty())
+    {
+        return seasons_arr
+            .iter()
+            .filter_map(|season| season.get("maxEp").and_then(|m| m.as_i64()))
+            .filter(|&n| n > 0)
+            .map(|n| n as u64)
+            .sum();
+    }
+
+    if stype(payload) == 2 {
+        return payload
+            .get("resourceDetectors")
+            .and_then(|r| r.as_array())
+            .and_then(|a| a.first())
+            .and_then(|r| r.get("totalEpisode"))
+            .and_then(|t| t.as_i64())
+            .filter(|&n| n > 0)
+            .map(|n| n as u64)
+            .unwrap_or(0);
+    }
+
+    0
+}
+
 pub fn caption_options(payload: &serde_json::Value) -> Vec<(String, String)> {
     let mut options = vec![("None".to_string(), "".to_string())];
     options.extend(
@@ -529,4 +562,36 @@ pub fn resolve_download_dir(custom_dir: Option<&Path>) -> PathBuf {
     }
 
     ensure_moviebox_subdir(&base_dir)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_total_episode_count_sums_all_seasons() {
+        let payload = serde_json::json!({
+            "subjectType": 2,
+            "seasons": { "seasons": [
+                { "se": 1, "maxEp": 8 },
+                { "se": 2, "maxEp": 10 },
+            ] }
+        });
+        assert_eq!(total_episode_count(&payload), 18);
+    }
+
+    #[test]
+    fn test_total_episode_count_falls_back_to_resource_detectors() {
+        let payload = serde_json::json!({
+            "subjectType": 2,
+            "resourceDetectors": [{ "totalEpisode": 12 }]
+        });
+        assert_eq!(total_episode_count(&payload), 12);
+    }
+
+    #[test]
+    fn test_total_episode_count_zero_for_movies() {
+        let payload = serde_json::json!({ "subjectType": 1 });
+        assert_eq!(total_episode_count(&payload), 0);
+    }
 }

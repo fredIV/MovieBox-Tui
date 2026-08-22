@@ -19,6 +19,7 @@ pub struct Config {
     pub default_player: Option<String>,
     pub download_dir: Option<String>,
     pub autoplay_next_episode: bool,
+    pub last_episode_check: u64,
 }
 
 impl Default for Config {
@@ -36,6 +37,7 @@ impl Default for Config {
             default_player: None,
             download_dir: None,
             autoplay_next_episode: true,
+            last_episode_check: 0,
         }
     }
 }
@@ -105,6 +107,10 @@ pub fn history_path() -> Option<PathBuf> {
 
 pub fn favorites_path() -> Option<PathBuf> {
     data_dir().map(|dir| dir.join("favorites.json"))
+}
+
+pub fn episode_watch_path() -> Option<PathBuf> {
+    data_dir().map(|dir| dir.join("episode_watch.json"))
 }
 
 pub fn load() -> Config {
@@ -180,5 +186,6 @@ mod tests {
         assert!(parsed.streaming_enabled);
         assert!(parsed.tv_enabled);
         assert!(parsed.autoplay_next_episode);
+        assert_eq!(parsed.last_episode_check, 0);
     }
 }

@@ -35,7 +35,7 @@ pub use crate::models::{
     BrowseMetric, BrowseMetrics, BrowsePreset, Notification, NotificationKind, SearchResult,
     SubjectStreamPool,
 };
-pub use crate::service::{caption_options, caption_url_for, stype, subject_id};
+pub use crate::service::{caption_options, caption_url_for, stype, subject_id, total_episode_count};
 
 pub struct AppState {
     pub active_provider: ProviderKind,
@@ -191,6 +191,9 @@ pub struct AppState {
     pub continue_watching_landing_state: ListState,
     pub autoplay_next_episode: bool,
     pub pending_autoplay_resource_index: Option<usize>,
+    pub last_episode_check: u64,
+    pub episode_watch: crate::episode_watch::EpisodeWatchState,
+    pub new_episode_alerts: std::collections::HashMap<String, u64>,
 }
 
 impl Default for AppState {
@@ -340,6 +343,9 @@ impl Default for AppState {
             continue_watching_landing_state: ListState::default(),
             autoplay_next_episode: true,
             pending_autoplay_resource_index: None,
+            last_episode_check: 0,
+            episode_watch: crate::episode_watch::EpisodeWatchState::new(),
+            new_episode_alerts: std::collections::HashMap::new(),
         }
     }
 }

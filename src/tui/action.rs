@@ -154,4 +154,6 @@ pub enum Action {
         episode: usize,
         resource_index: usize,
     },
+    CheckNewEpisodes,
+    NewEpisodesChecked(Vec<crate::episode_watch::EpisodeCheckResult>),
 }

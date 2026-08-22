@@ -223,6 +223,14 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
         Span::styled("    /toggle-autoplay", theme.header),
         Span::styled("Toggle Autoplay Next Episode", theme.text),
     ]));
+    help_text.push(Line::from(vec![
+        Span::styled("    /export        ", theme.header),
+        Span::styled("Back Up Favorites & History", theme.text),
+    ]));
+    help_text.push(Line::from(vec![
+        Span::styled("    /import        ", theme.header),
+        Span::styled("Restore Favorites & History", theme.text),
+    ]));
     if !state.is_tv_mode && !state.is_addon_mode {
         help_text.push(Line::from(vec![
             Span::styled("    /enable-bdix   ", theme.header),

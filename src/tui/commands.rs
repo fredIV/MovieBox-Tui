@@ -14,6 +14,8 @@ pub enum SlashCommand {
     ToggleAutoplay,
     ClearCache,
     Github,
+    Export,
+    Import,
     EnableBdix,
     DisableBdix,
     EnableStreaming,
@@ -38,6 +40,8 @@ pub enum ParsedCommand<'a> {
     ToggleAutoplay,
     ClearCache,
     Github,
+    Export(&'a str),
+    Import(&'a str),
     EnableBdix,
     DisableBdix,
     EnableStreaming,
@@ -49,7 +53,7 @@ pub enum ParsedCommand<'a> {
 }
 
 impl SlashCommand {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 22] = [
         Self::Browse,
         Self::History,
         Self::Favorites,
@@ -62,6 +66,8 @@ impl SlashCommand {
         Self::ToggleAutoplay,
         Self::ClearCache,
         Self::Github,
+        Self::Export,
+        Self::Import,
         Self::EnableBdix,
         Self::DisableBdix,
         Self::EnableStreaming,
@@ -86,6 +92,8 @@ impl SlashCommand {
             Self::ToggleAutoplay => "/toggle-autoplay",
             Self::ClearCache => "/clear-cache",
             Self::Github => "/github",
+            Self::Export => "/export",
+            Self::Import => "/import",
             Self::EnableBdix => "/enable-bdix",
             Self::DisableBdix => "/disable-bdix",
             Self::EnableStreaming => "/enable-streaming",
@@ -123,6 +131,8 @@ impl SlashCommand {
             }
             Self::ClearCache => "Clear cached data",
             Self::Github => "Open project repository",
+            Self::Export => "Back up favorites & history to a file",
+            Self::Import => "Restore favorites & history from a backup",
             Self::EnableBdix => "Enable BDIX FTP sources",
             Self::DisableBdix => "Disable BDIX FTP sources",
             Self::EnableStreaming => "Enable Streaming mode navigation",
@@ -174,7 +184,9 @@ impl SlashCommand {
             | Self::ToggleUpdate
             | Self::ToggleAutoplay
             | Self::ClearCache
-            | Self::Github => true,
+            | Self::Github
+            | Self::Export
+            | Self::Import => true,
         }
     }
 
@@ -248,6 +260,8 @@ impl SlashCommand {
             "/toggle-autoplay" => Some(ParsedCommand::ToggleAutoplay),
             "/clear-cache" => Some(ParsedCommand::ClearCache),
             "/github" => Some(ParsedCommand::Github),
+            "/export" => Some(ParsedCommand::Export(arg)),
+            "/import" => Some(ParsedCommand::Import(arg)),
             "/enable-bdix" => Some(ParsedCommand::EnableBdix),
             "/disable-bdix" => Some(ParsedCommand::DisableBdix),
             "/enable-streaming" => Some(ParsedCommand::EnableStreaming),

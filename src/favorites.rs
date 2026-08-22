@@ -102,6 +102,22 @@ impl FavoritesManager {
         self.items.clear();
         self.save();
     }
+
+    /// Merges in favorites from an imported backup, skipping any that are
+    /// already present by identity. Returns the number newly added.
+    pub fn import_merge(&mut self, other: &FavoritesManager) -> usize {
+        let mut added = 0;
+        for item in &other.items {
+            if !self.is_favorite(&item.identity()) {
+                self.items.push(item.clone());
+                added += 1;
+            }
+        }
+        if added > 0 {
+            self.save();
+        }
+        added
+    }
 }
 
 #[cfg(test)]
@@ -302,6 +318,24 @@ mod tests {
         assert!(!path.exists());
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_import_merge_skips_existing_and_adds_new() {
+        let mut manager = FavoritesManager::default();
+        manager.items.push(dummy_item("moviebox", "mb_1", "Dune", 1, "2021"));
+
+        let mut incoming = FavoritesManager::default();
+        incoming
+            .items
+            .push(dummy_item("moviebox", "mb_1", "Dune", 1, "2021"));
+        incoming
+            .items
+            .push(dummy_item("moviebox", "mb_2", "Arrival", 1, "2016"));
+
+        let added = manager.import_merge(&incoming);
+        assert_eq!(added, 1);
+        assert_eq!(manager.items.len(), 2);
     }
 
     #[test]

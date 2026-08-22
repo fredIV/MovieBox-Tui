@@ -392,6 +392,33 @@ impl HistoryManager {
         self.save();
     }
 
+    /// Merges in history from an imported backup: existing entries win
+    /// unless the incoming entry has a newer timestamp, and previously-seen
+    /// series/episodes are unioned in rather than replaced. Returns the
+    /// number of series/episodes newly added (not counting merged updates).
+    pub fn import_merge(&mut self, other: &HistoryManager) -> usize {
+        let mut added = 0;
+        for item in &other.recent {
+            if let Some(existing) = self.recent.iter_mut().find(|e| Self::is_same_show(e, item)) {
+                if item.timestamp > existing.timestamp {
+                    *existing = item.clone();
+                }
+            } else {
+                self.recent.push(item.clone());
+                added += 1;
+            }
+        }
+        self.watched.extend(other.watched.iter().cloned());
+
+        if self.recent.len() > 100 {
+            self.recent.sort_by_key(|i| i.timestamp);
+            let excess = self.recent.len() - 100;
+            self.recent.drain(0..excess);
+        }
+        self.save();
+        added
+    }
+
     pub fn update_cover_url(&mut self, subject_id: &str, cover_url: &str) {
         let mut modified = false;
         for item in &mut self.recent {
@@ -599,6 +626,59 @@ mod tests {
 
         let c = dummy_item("moviebox", "", "Inception", 1, "2020", 0, 0);
         assert!(!HistoryManager::is_same_show(&a, &c));
+    }
+
+    #[test]
+    fn test_import_merge_adds_new_and_keeps_newer_timestamp() {
+        let mut manager = HistoryManager {
+            recent: vec![dummy_item(
+                "moviebox",
+                "mb_series",
+                "Show",
+                2,
+                "2024",
+                1,
+                1,
+            )],
+            watched: HashSet::new(),
+        };
+
+        let mut newer_episode =
+            dummy_item("moviebox", "mb_series", "Show", 2, "2024", 1, 2);
+        newer_episode.timestamp = 5000;
+        let mut incoming = HistoryManager::default();
+        incoming.recent.push(newer_episode);
+        incoming
+            .recent
+            .push(dummy_item("moviebox", "mb_other", "Other", 1, "2020", 0, 0));
+
+        let added = manager.import_merge(&incoming);
+        assert_eq!(added, 1);
+        assert_eq!(manager.recent.len(), 2);
+        let show = manager
+            .recent
+            .iter()
+            .find(|i| i.subject_id == "mb_series")
+            .unwrap();
+        assert_eq!(show.episode, 2);
+    }
+
+    #[test]
+    fn test_import_merge_does_not_overwrite_newer_local_entry() {
+        let mut local_item = dummy_item("moviebox", "mb_series", "Show", 2, "2024", 1, 5);
+        local_item.timestamp = 9000;
+        let mut manager = HistoryManager {
+            recent: vec![local_item],
+            watched: HashSet::new(),
+        };
+
+        let mut stale_incoming = dummy_item("moviebox", "mb_series", "Show", 2, "2024", 1, 1);
+        stale_incoming.timestamp = 1000;
+        let mut incoming = HistoryManager::default();
+        incoming.recent.push(stale_incoming);
+
+        manager.import_merge(&incoming);
+        assert_eq!(manager.recent[0].episode, 5);
     }
 
     #[test]

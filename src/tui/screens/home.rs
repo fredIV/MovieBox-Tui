@@ -265,16 +265,31 @@ fn render_favorites_landing(frame: &mut Frame, area: Rect, state: &AppState, the
         } else {
             theme.text
         };
-        let max_title_width = row_area.width.saturating_sub(14) as usize;
-        let line = Line::from(vec![
+        let new_count = state
+            .new_episode_alerts
+            .get(&format!("{}::{}", item.provider, item.subject_id))
+            .copied();
+        let badge = new_count
+            .map(|n| format!("  +{n} new"))
+            .unwrap_or_default();
+        let max_title_width = row_area
+            .width
+            .saturating_sub(14 + badge.len() as u16) as usize;
+        let mut spans = vec![
             Span::styled(prefix, theme.accent),
             Span::styled(
                 crate::tui::text::truncate_width(&item.title, max_title_width),
                 title_style,
             ),
             Span::styled(format!("  {type_tag}"), theme.text_dim),
-        ]);
-        frame.render_widget(Paragraph::new(line), *row_area);
+        ];
+        if !badge.is_empty() {
+            spans.push(Span::styled(
+                badge,
+                theme.accent.add_modifier(Modifier::BOLD),
+            ));
+        }
+        frame.render_widget(Paragraph::new(Line::from(spans)), *row_area);
     }
 
     if overflow > 0 {

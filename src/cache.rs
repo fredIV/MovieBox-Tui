@@ -453,3 +453,46 @@ pub fn get_captions_cache(subject_id: &str, resource_id: &str) -> Option<serde_j
 pub fn set_captions_cache(subject_id: &str, resource_id: &str, data: &serde_json::Value) {
     write_json_cache(&get_captions_path(subject_id, resource_id), data);
 }
+
+const TMDB_CACHE_DIR: &str = "tmdb";
+const TMDB_GENRE_CACHE_EXPIRY_SECS: u64 = 30 * 24 * 60 * 60;
+
+fn get_tmdb_match_path(media_type: &str, title: &str, year: &str) -> PathBuf {
+    let mut path = crate::config::cache_dir();
+    path.push(TMDB_CACHE_DIR);
+    path.push("matches");
+    let hashed = hash_key(&format!("{media_type}:{title}:{year}"));
+    path.push(format!("{hashed}.json"));
+    path
+}
+
+/// A cached TMDb match result. `data` is `null` for a deliberately-cached
+/// miss (no confident match found), so a bad lookup isn't retried on every
+/// call, distinguished from "no cache entry at all" by `read_json_cache`'s
+/// `is_null()` check having already been bypassed via a wrapper object.
+pub fn get_tmdb_match_cache(media_type: &str, title: &str, year: &str) -> Option<serde_json::Value> {
+    let path = get_tmdb_match_path(media_type, title, year);
+    let wrapper = read_json_cache(&path, CACHE_EXPIRY_SECS)?;
+    Some(wrapper.get("match").cloned().unwrap_or(serde_json::Value::Null))
+}
+
+pub fn set_tmdb_match_cache(media_type: &str, title: &str, year: &str, data: Option<&serde_json::Value>) {
+    let path = get_tmdb_match_path(media_type, title, year);
+    let wrapper = serde_json::json!({ "match": data });
+    write_json_cache(&path, &wrapper);
+}
+
+fn get_tmdb_genre_path(media_type: &str) -> PathBuf {
+    let mut path = crate::config::cache_dir();
+    path.push(TMDB_CACHE_DIR);
+    path.push(format!("genres_{media_type}.json"));
+    path
+}
+
+pub fn get_tmdb_genre_cache(media_type: &str) -> Option<serde_json::Value> {
+    read_json_cache(&get_tmdb_genre_path(media_type), TMDB_GENRE_CACHE_EXPIRY_SECS)
+}
+
+pub fn set_tmdb_genre_cache(media_type: &str, data: &serde_json::Value) {
+    write_json_cache(&get_tmdb_genre_path(media_type), data);
+}

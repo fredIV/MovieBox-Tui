@@ -17,6 +17,7 @@ pub struct MovieBoxService {
     pub dhakaflix_client: DhakaFlixClient,
     pub addon_client: crate::providers::addons::AddonClient,
     pub http_client: reqwest::Client,
+    pub tmdb_client: Option<Arc<crate::tmdb::TmdbClient>>,
 }
 
 impl Default for MovieBoxService {
@@ -39,6 +40,7 @@ impl MovieBoxService {
             dhakaflix_client: DhakaFlixClient::new(),
             addon_client: crate::providers::addons::AddonClient::new(),
             http_client,
+            tmdb_client: crate::tmdb::TmdbClient::new().map(Arc::new),
         }
     }
 

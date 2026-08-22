@@ -98,6 +98,7 @@ impl App {
         if service.fourk_client.is_none() {
             log::warn!("4KHDHub client unavailable; provider will be disabled");
         }
+        state.tmdb_available = service.tmdb_client.is_some();
 
         let mut app = Self {
             theme,

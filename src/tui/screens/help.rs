@@ -246,6 +246,14 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
         Span::styled("Open GitHub Repository", theme.text),
     ]));
 
+    if state.tmdb_available {
+        help_text.push(Line::from(vec![]));
+        help_text.push(Line::from(vec![Span::styled(
+            "  This product uses the TMDB API but is not endorsed or certified by TMDB.",
+            theme.text_dim,
+        )]));
+    }
+
     let content_width = help_text.iter().map(Line::width).max().unwrap_or(42) as u16;
     let total_lines = help_text.len() as u16;
     let available_height = area.height.saturating_sub(4);

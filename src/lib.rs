@@ -10,5 +10,6 @@ pub mod models;
 pub mod player;
 pub mod providers;
 pub mod service;
+pub mod tmdb;
 pub mod tui;
 pub mod updater;

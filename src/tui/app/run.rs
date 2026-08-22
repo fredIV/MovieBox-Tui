@@ -230,8 +230,12 @@ impl App {
             | Action::UpdateProgress { .. }
             | Action::ReconcileHistory
             | Action::PlayerCrashed(..)
-            | Action::PlayerExited => {
+            | Action::PlayerExited(..) => {
                 self.handle_playback(action).await;
+            }
+
+            Action::ToggleFavorite | Action::ShowFavorites | Action::OpenFavorite(..) => {
+                self.handle_favorites(action).await;
             }
 
             Action::DownloadStream(..)

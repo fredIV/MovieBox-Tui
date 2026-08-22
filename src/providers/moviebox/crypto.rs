@@ -278,14 +278,34 @@ fn random_uuid() -> String {
     )
 }
 
+/// Which IP range the spoofed client IP is drawn from, which in turn
+/// determines how the backend geo-targets its curated homepage content
+/// (region fields elsewhere in the request appear to be ignored in favor of
+/// this). Defaults to the upstream behavior; override locally with
+/// `MOVIEBOX_IP_REGION=us` (or another supported code) to change what gets
+/// curated for you without affecting anyone else running this app.
+fn spoofed_ip_prefixes() -> &'static [&'static str] {
+    match std::env::var("MOVIEBOX_IP_REGION")
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "us" => &[
+            "73.162", "76.102", "99.203", "108.44", "24.55", "71.198", "68.100", "98.207",
+            "173.66", "50.128",
+        ],
+        _ => &[
+            "103.241", "49.36", "117.195", "106.198", "122.162", "157.32", "182.70", "103.58",
+            "27.60", "59.90",
+        ],
+    }
+}
+
 pub(crate) fn random_spoofed_ip() -> String {
     use rand::RngExt;
     let mut rng = rand::rng();
 
-    let prefixes: &[&str] = &[
-        "103.241", "49.36", "117.195", "106.198", "122.162", "157.32", "182.70", "103.58", "27.60",
-        "59.90",
-    ];
+    let prefixes = spoofed_ip_prefixes();
     let prefix = prefixes[rng.random_range(0..prefixes.len())];
     let c: u8 = rng.random_range(1..254);
     let d: u8 = rng.random_range(1..254);
@@ -295,6 +315,37 @@ pub(crate) fn random_spoofed_ip() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_ip_region_override_selects_us_pool_default_otherwise() {
+        // In one test, not two: MOVIEBOX_IP_REGION is process-global state,
+        // and cargo test runs unit tests on multiple threads, so a separate
+        // "unset" test could race against this one setting/clearing it.
+        let default_prefixes = [
+            "103.241", "49.36", "117.195", "106.198", "122.162", "157.32", "182.70", "103.58",
+            "27.60", "59.90",
+        ];
+        let us_prefixes = [
+            "73.162", "76.102", "99.203", "108.44", "24.55", "71.198", "68.100", "98.207",
+            "173.66", "50.128",
+        ];
+
+        // SAFETY: no other test reads or writes MOVIEBOX_IP_REGION.
+        unsafe {
+            std::env::remove_var("MOVIEBOX_IP_REGION");
+        }
+        let default_ip = random_spoofed_ip();
+        assert!(default_prefixes.iter().any(|p| default_ip.starts_with(p)));
+
+        unsafe {
+            std::env::set_var("MOVIEBOX_IP_REGION", "us");
+        }
+        let us_ip = random_spoofed_ip();
+        unsafe {
+            std::env::remove_var("MOVIEBOX_IP_REGION");
+        }
+        assert!(us_prefixes.iter().any(|p| us_ip.starts_with(p)));
+    }
 
     #[test]
     fn test_sorted_query_string() {

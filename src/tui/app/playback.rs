@@ -5,6 +5,15 @@ use crate::tui::{action::Action, overlay::NotificationKind, state::Screen};
 
 pub(crate) use crate::service::extract_cover_url;
 
+/// A crash outside the narrow startup-failure window (e.g. VLC dying on a
+/// far seek near the end of a network stream) still lands in the "normal
+/// exit" path rather than the crash branch. The polled/tracked position at
+/// the moment of death can read as "complete" even though playback was
+/// interrupted, not finished, so autoplay only fires on a clean exit.
+fn should_autoplay(completed: bool, was_replaced: bool, exited_cleanly: bool) -> bool {
+    completed && !was_replaced && exited_cleanly
+}
+
 impl App {
     fn preferred_playback_player(
         &self,
@@ -448,8 +457,7 @@ impl App {
                                         })
                                         .ok();
 
-                                    if completed
-                                        && !was_replaced
+                                    if should_autoplay(completed, was_replaced, status.success())
                                         && let Some((subject_id, season, episode, resource_index)) =
                                             autoplay_target
                                     {
@@ -905,5 +913,33 @@ impl App {
             _ => return None,
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_should_autoplay_on_clean_completed_exit() {
+        assert!(should_autoplay(true, false, true));
+    }
+
+    #[test]
+    fn test_should_autoplay_false_when_not_completed() {
+        assert!(!should_autoplay(false, false, true));
+    }
+
+    #[test]
+    fn test_should_autoplay_false_when_replaced() {
+        assert!(!should_autoplay(true, true, true));
+    }
+
+    #[test]
+    fn test_should_autoplay_false_on_unclean_exit_even_if_marked_completed() {
+        // The scenario this guards against: VLC dies mid-scrub near the end
+        // of a video. The last polled position can read as "complete" even
+        // though the player crashed rather than finishing normally.
+        assert!(!should_autoplay(true, false, false));
     }
 }

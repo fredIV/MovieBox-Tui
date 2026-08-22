@@ -188,6 +188,10 @@ pub fn restart_process(exe_path: &Path) -> Result<(), String> {
 
     #[cfg(windows)]
     {
-        Ok(())
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        match Command::new(exe_path).args(&args).spawn() {
+            Ok(_) => std::process::exit(0),
+            Err(e) => Err(format!("failed to spawn restarted process: {e}")),
+        }
     }
 }

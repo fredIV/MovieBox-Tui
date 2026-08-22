@@ -465,6 +465,11 @@ impl App {
                     self.state.continue_watching_landing_state.select(None);
                     return None;
                 }
+                if self.state.top_movies_focus {
+                    self.state.top_movies_focus = false;
+                    self.state.top_movies_landing_state.select(None);
+                    return None;
+                }
                 match self.state.active_screen {
                     Screen::Home => {
                         self.state.is_loading = false;
@@ -577,6 +582,28 @@ impl App {
                 }
                 match self.state.active_screen {
                     Screen::Home => {
+                        if self.state.top_movies_focus {
+                            let current =
+                                self.state.top_movies_landing_state.selected().unwrap_or(0);
+                            if current > 0 {
+                                self.state.top_movies_landing_state.select(Some(current - 1));
+                            } else if self.state.favorites_landing_visible() {
+                                self.state.top_movies_focus = false;
+                                let last =
+                                    self.state.favorites_landing_items().len().saturating_sub(1);
+                                self.state.favorites_focus = true;
+                                self.state.favorites_landing_state.select(Some(last));
+                            } else if self.state.continue_watching_visible() {
+                                self.state.top_movies_focus = false;
+                                let last =
+                                    self.state.continue_watching_items().len().saturating_sub(1);
+                                self.state.continue_watching_focus = true;
+                                self.state
+                                    .continue_watching_landing_state
+                                    .select(Some(last));
+                            }
+                            return None;
+                        }
                         if self.state.continue_watching_focus {
                             let current = self
                                 .state
@@ -695,6 +722,10 @@ impl App {
                                 self.state.continue_watching_focus = false;
                                 self.state.favorites_focus = true;
                                 self.state.favorites_landing_state.select(Some(0));
+                            } else if self.state.top_movies_landing_visible() {
+                                self.state.continue_watching_focus = false;
+                                self.state.top_movies_focus = true;
+                                self.state.top_movies_landing_state.select(Some(0));
                             }
                             return None;
                         }
@@ -704,6 +735,19 @@ impl App {
                                 self.state.favorites_landing_state.selected().unwrap_or(0);
                             if current + 1 < total {
                                 self.state.favorites_landing_state.select(Some(current + 1));
+                            } else if self.state.top_movies_landing_visible() {
+                                self.state.favorites_focus = false;
+                                self.state.top_movies_focus = true;
+                                self.state.top_movies_landing_state.select(Some(0));
+                            }
+                            return None;
+                        }
+                        if self.state.top_movies_focus {
+                            let total = self.state.top_movies_landing_items().len();
+                            let current =
+                                self.state.top_movies_landing_state.selected().unwrap_or(0);
+                            if current + 1 < total {
+                                self.state.top_movies_landing_state.select(Some(current + 1));
                             }
                             return None;
                         }
@@ -717,6 +761,10 @@ impl App {
                             } else if self.state.favorites_landing_visible() {
                                 self.state.favorites_focus = true;
                                 self.state.favorites_landing_state.select(Some(0));
+                                return None;
+                            } else if self.state.top_movies_landing_visible() {
+                                self.state.top_movies_focus = true;
+                                self.state.top_movies_landing_state.select(Some(0));
                                 return None;
                             }
                         }
@@ -911,6 +959,12 @@ impl App {
                         self.action_sender
                             .send(Action::OpenContinueWatching(idx))
                             .ok();
+                    }
+                    return None;
+                }
+                if self.state.top_movies_focus {
+                    if let Some(idx) = self.state.top_movies_landing_state.selected() {
+                        self.action_sender.send(Action::OpenTopMovie(idx)).ok();
                     }
                     return None;
                 }

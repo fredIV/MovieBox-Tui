@@ -15,6 +15,7 @@ mod playback;
 mod requests;
 mod run;
 mod search;
+mod shelves;
 mod system;
 mod tv;
 

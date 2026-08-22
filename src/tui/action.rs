@@ -156,4 +156,8 @@ pub enum Action {
     },
     CheckNewEpisodes,
     NewEpisodesChecked(Vec<crate::episode_watch::EpisodeCheckResult>),
+    FetchHomepageShelves,
+    HomepageShelvesReady(serde_json::Value),
+    OpenTopMovie(usize),
+    SelectHomepageCategory(String),
 }

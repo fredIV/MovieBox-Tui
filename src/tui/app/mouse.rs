@@ -53,7 +53,7 @@ impl App {
                 )
                 .len()
             } else {
-                BrowsePreset::ALL.len()
+                BrowsePreset::ALL.len() + self.state.homepage_categories.len()
             };
             match hit_test_centered_picker(area, col, row, 40, total_count, 30, 60) {
                 Some(Some(clicked_idx)) => {
@@ -71,6 +71,15 @@ impl App {
                         }
                     } else if let Some(preset) = BrowsePreset::ALL.get(clicked_idx).copied() {
                         self.action_sender.send(Action::SelectBrowse(preset)).ok();
+                    } else if let Some(category) = self
+                        .state
+                        .homepage_categories
+                        .get(clicked_idx - BrowsePreset::ALL.len())
+                        .cloned()
+                    {
+                        self.action_sender
+                            .send(Action::SelectHomepageCategory(category))
+                            .ok();
                     }
                 }
                 Some(None) => {}
@@ -309,7 +318,10 @@ impl App {
                 self.handle_home_util_click(col, area.width);
                 return None;
             }
-            if self.state.continue_watching_visible() || self.state.favorites_landing_visible() {
+            if self.state.continue_watching_visible()
+                || self.state.favorites_landing_visible()
+                || self.state.top_movies_landing_visible()
+            {
                 let landing_area = vertical_chunks[6];
                 let mut y = landing_area.y;
                 if self.state.continue_watching_visible() {
@@ -332,7 +344,21 @@ impl App {
                         height: landing_area.height.saturating_sub(y - landing_area.y),
                         ..landing_area
                     };
+                    let used = self.favorites_landing_height(sub_area);
                     if self.handle_favorites_landing_click(col, row, sub_area) {
+                        return None;
+                    }
+                    if used > 0 {
+                        y += used + 1;
+                    }
+                }
+                if self.state.top_movies_landing_visible() {
+                    let sub_area = Rect {
+                        y,
+                        height: landing_area.height.saturating_sub(y - landing_area.y),
+                        ..landing_area
+                    };
+                    if self.handle_top_movies_landing_click(col, row, sub_area) {
                         return None;
                     }
                 }
@@ -491,6 +517,7 @@ impl App {
                 None
             };
             self.state.favorites_focus = false;
+            self.state.top_movies_focus = false;
             self.state.continue_watching_focus = true;
             self.state.continue_watching_landing_state.select(Some(idx));
             if prev_selected == Some(idx) {
@@ -512,6 +539,21 @@ impl App {
     /// Mirrors the layout math in `screens::home::render_favorites_landing`
     /// so hitboxes stay in sync with what's drawn. Returns `true` if the
     /// click landed inside the favorites card (handled either way).
+    fn favorites_landing_height(&self, area: Rect) -> u16 {
+        let row_count = self.state.favorites_landing_items().len() as u16;
+        if row_count == 0 || area.height < 2 || area.width < 20 {
+            return 0;
+        }
+        let overflow = self
+            .state
+            .favorites
+            .items
+            .len()
+            .saturating_sub(row_count as usize);
+        let overflow_row = u16::from(overflow > 0);
+        (1 + row_count + overflow_row).min(area.height)
+    }
+
     fn handle_favorites_landing_click(&mut self, col: u16, row: u16, area: Rect) -> bool {
         let row_count = self.state.favorites_landing_items().len() as u16;
         if row_count == 0 || area.height < 2 || area.width < 20 {
@@ -547,6 +589,7 @@ impl App {
                 None
             };
             self.state.continue_watching_focus = false;
+            self.state.top_movies_focus = false;
             self.state.favorites_focus = true;
             self.state.favorites_landing_state.select(Some(idx));
             if prev_selected == Some(idx) {
@@ -554,6 +597,57 @@ impl App {
             }
         } else if overflow > 0 && rel_row == row_count + 1 {
             self.action_sender.send(Action::ShowFavorites).ok();
+        }
+        true
+    }
+
+    /// Mirrors the layout math in `screens::home::render_top_movies_landing`
+    /// so hitboxes stay in sync with what's drawn. Returns `true` if the
+    /// click landed inside the Top Movies card.
+    fn handle_top_movies_landing_click(&mut self, col: u16, row: u16, area: Rect) -> bool {
+        let row_count = self.state.top_movies_landing_items().len() as u16;
+        if row_count == 0 || area.height < 2 || area.width < 20 {
+            return false;
+        }
+        let overflow = self
+            .state
+            .top_movies
+            .len()
+            .saturating_sub(row_count as usize);
+        let overflow_row = u16::from(overflow > 0);
+        let card_width = area.width.clamp(20, 56);
+        let content_height = (1 + row_count + overflow_row).min(area.height);
+        let card = Rect {
+            x: area.x + area.width.saturating_sub(card_width) / 2,
+            y: area.y,
+            width: card_width,
+            height: content_height,
+        };
+        if !card.contains(ratatui::layout::Position::new(col, row)) {
+            return false;
+        }
+
+        let rel_row = row - card.y;
+        if rel_row == 0 {
+            // Header row; no action.
+        } else if rel_row <= row_count {
+            let idx = (rel_row - 1) as usize;
+            let prev_selected = if self.state.top_movies_focus {
+                self.state.top_movies_landing_state.selected()
+            } else {
+                None
+            };
+            self.state.favorites_focus = false;
+            self.state.continue_watching_focus = false;
+            self.state.top_movies_focus = true;
+            self.state.top_movies_landing_state.select(Some(idx));
+            if prev_selected == Some(idx) {
+                self.action_sender.send(Action::OpenTopMovie(idx)).ok();
+            }
+        } else if overflow > 0 && rel_row == row_count + 1 {
+            self.action_sender
+                .send(Action::SelectHomepageCategory("Top Movies".to_string()))
+                .ok();
         }
         true
     }

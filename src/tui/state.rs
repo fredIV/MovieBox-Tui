@@ -194,6 +194,13 @@ pub struct AppState {
     pub last_episode_check: u64,
     pub episode_watch: crate::episode_watch::EpisodeWatchState,
     pub new_episode_alerts: std::collections::HashMap<String, u64>,
+
+    pub homepage_shelf_cache: Option<serde_json::Value>,
+    pub homepage_categories: Vec<String>,
+    pub top_movies: Vec<SearchResult>,
+    pub top_movies_focus: bool,
+    pub top_movies_landing_state: ListState,
+    pub active_homepage_category: Option<String>,
 }
 
 impl Default for AppState {
@@ -346,6 +353,13 @@ impl Default for AppState {
             last_episode_check: 0,
             episode_watch: crate::episode_watch::EpisodeWatchState::new(),
             new_episode_alerts: std::collections::HashMap::new(),
+
+            homepage_shelf_cache: None,
+            homepage_categories: Vec::new(),
+            top_movies: Vec::new(),
+            top_movies_focus: false,
+            top_movies_landing_state: ListState::default(),
+            active_homepage_category: None,
         }
     }
 }
@@ -425,6 +439,7 @@ impl AppState {
         self.preview_loading = false;
         self.active_browse_preset = None;
         self.active_addon_catalog = None;
+        self.active_homepage_category = None;
         self.browse_metrics.clear();
         self.poster_image = None;
         self.poster_protocol = None;
@@ -436,6 +451,8 @@ impl AppState {
         self.favorites_landing_state.select(None);
         self.continue_watching_focus = false;
         self.continue_watching_landing_state.select(None);
+        self.top_movies_focus = false;
+        self.top_movies_landing_state.select(None);
     }
 
     pub fn clear_details_state(&mut self) {
@@ -493,6 +510,30 @@ impl AppState {
         items.sort_by_key(|item| std::cmp::Reverse(item.timestamp));
         items.truncate(5);
         items
+    }
+
+    /// Labels for the MovieBox Browse popup: the 4 fixed presets followed by
+    /// whatever curated homepage categories the provider is featuring today
+    /// (fetched once at startup), shown as-is rather than mapped onto a
+    /// fixed genre taxonomy.
+    pub fn browse_menu_labels(&self) -> Vec<String> {
+        let mut labels: Vec<String> = BrowsePreset::ALL
+            .iter()
+            .map(|preset| preset.label().to_string())
+            .collect();
+        labels.extend(self.homepage_categories.iter().cloned());
+        labels
+    }
+
+    pub fn top_movies_landing_visible(&self) -> bool {
+        self.favorites_available() && !self.top_movies.is_empty()
+    }
+
+    /// Up to 5 titles from the provider's own "Top Movies" homepage shelf,
+    /// in the order the provider returned them. The rest are reachable by
+    /// browsing the "Top Movies" category via `/browse`.
+    pub fn top_movies_landing_items(&self) -> Vec<&SearchResult> {
+        self.top_movies.iter().take(5).collect()
     }
 
     pub fn loading_dots(&self) -> &'static str {

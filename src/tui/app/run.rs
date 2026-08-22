@@ -60,6 +60,8 @@ impl App {
             self.persist_config();
             self.action_sender.send(Action::CheckNewEpisodes).ok();
         }
+
+        self.action_sender.send(Action::FetchHomepageShelves).ok();
         self.state.active_screen = Screen::Home;
 
         self.state.available_players = crate::tui::player::detect();
@@ -248,6 +250,13 @@ impl App {
             | Action::CheckNewEpisodes
             | Action::NewEpisodesChecked(..) => {
                 self.handle_favorites(action).await;
+            }
+
+            Action::FetchHomepageShelves
+            | Action::HomepageShelvesReady(..)
+            | Action::OpenTopMovie(..)
+            | Action::SelectHomepageCategory(..) => {
+                self.handle_shelves(action).await;
             }
 
             Action::DownloadStream(..)

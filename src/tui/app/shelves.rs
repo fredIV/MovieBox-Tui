@@ -1,0 +1,298 @@
+use super::App;
+use crate::providers::models::ProviderKind;
+use crate::tui::{action::Action, state::Screen, state::SearchResult};
+
+const TOP_MOVIES_SHELF_TITLE: &str = "Top Movies";
+
+fn shelf_subject_to_search_result(item: &serde_json::Value) -> Option<SearchResult> {
+    let id = item.get("subjectId").and_then(|v| v.as_str())?.to_string();
+    if id.is_empty() {
+        return None;
+    }
+    let raw_title = item
+        .get("title")
+        .and_then(|t| t.as_str())
+        .unwrap_or("Unknown");
+    let title = crate::providers::moviebox::clean_moviebox_title(raw_title);
+    let stype = item
+        .get("subjectType")
+        .and_then(|s| s.as_i64())
+        .unwrap_or(1);
+    let release_year = item
+        .get("releaseDate")
+        .and_then(|rd| rd.as_str())
+        .unwrap_or("")
+        .split('-')
+        .next()
+        .unwrap_or("")
+        .to_string();
+    let cover_url = item
+        .get("cover")
+        .and_then(|c| c.get("url"))
+        .and_then(|u| u.as_str())
+        .map(|s| s.to_string());
+    Some(SearchResult {
+        id,
+        title,
+        stype,
+        release_year,
+        cover_url,
+        season: 0,
+        episode: 1,
+        provider: ProviderKind::MovieBox,
+    })
+}
+
+/// Finds the homepage row with an exact title match and converts its
+/// subjects. Unlike the fuzzy `BrowsePreset` matching, an unmatched category
+/// title yields nothing rather than falling back to every row's contents.
+fn extract_shelf_items(payload: &serde_json::Value, shelf_title: &str) -> Vec<SearchResult> {
+    let Some(items) = payload.get("items").and_then(|i| i.as_array()) else {
+        return Vec::new();
+    };
+    let mut results = Vec::new();
+    let mut seen_ids = std::collections::HashSet::new();
+    for group in items {
+        if group.get("title").and_then(|t| t.as_str()) != Some(shelf_title) {
+            continue;
+        }
+        let Some(subjects) = group.get("subjects").and_then(|s| s.as_array()) else {
+            continue;
+        };
+        for subject in subjects {
+            if let Some(result) = shelf_subject_to_search_result(subject)
+                && seen_ids.insert(result.id.clone())
+            {
+                results.push(result);
+            }
+        }
+    }
+    results
+}
+
+/// Every named, non-empty homepage row title, in the order the provider
+/// returned them, deduped. This is the "browse by curated category" list:
+/// whatever collections the provider is actually featuring today, shown as
+/// they are rather than mapped onto a fixed genre taxonomy.
+fn extract_category_titles(payload: &serde_json::Value) -> Vec<String> {
+    let Some(items) = payload.get("items").and_then(|i| i.as_array()) else {
+        return Vec::new();
+    };
+    let mut titles = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for group in items {
+        let Some(title) = group.get("title").and_then(|t| t.as_str()) else {
+            continue;
+        };
+        let has_subjects = group
+            .get("subjects")
+            .and_then(|s| s.as_array())
+            .is_some_and(|a| !a.is_empty());
+        if has_subjects && seen.insert(title.to_string()) {
+            titles.push(title.to_string());
+        }
+    }
+    titles
+}
+
+impl App {
+    pub(super) async fn handle_shelves(&mut self, action: Action) -> Option<()> {
+        match action {
+            Action::FetchHomepageShelves => {
+                self.fetch_homepage_shelves();
+            }
+            Action::HomepageShelvesReady(payload) => {
+                self.apply_homepage_shelves(payload);
+            }
+            Action::OpenTopMovie(index) => {
+                self.open_top_movie(index);
+            }
+            Action::SelectHomepageCategory(title) => {
+                self.select_homepage_category(title);
+            }
+            _ => return None,
+        }
+        None
+    }
+
+    fn fetch_homepage_shelves(&self) {
+        if self.state.active_provider != ProviderKind::MovieBox {
+            return;
+        }
+        let service = self.service.clone();
+        let sender = self.action_sender.clone();
+        tokio::spawn(async move {
+            if let Ok(payload) = service.homepage("2", 1).await {
+                sender.send(Action::HomepageShelvesReady(payload)).ok();
+            }
+        });
+    }
+
+    fn apply_homepage_shelves(&mut self, payload: serde_json::Value) {
+        self.state.top_movies = extract_shelf_items(&payload, TOP_MOVIES_SHELF_TITLE);
+        self.state.homepage_categories = extract_category_titles(&payload);
+        self.state.homepage_shelf_cache = Some(payload);
+    }
+
+    fn open_top_movie(&mut self, index: usize) {
+        let Some(item) = self.state.top_movies.get(index).cloned() else {
+            return;
+        };
+        let title = item.title.clone();
+
+        self.state.active_screen = Screen::Details;
+        self.state.active_subject_id = Some(item.id.clone());
+        self.state.selected_details = Some(serde_json::json!({
+            "id": item.id,
+            "subjectId": item.id,
+            "title": item.title,
+            "subjectType": item.stype,
+            "releaseDate": item.release_year,
+            "cover": { "url": item.cover_url },
+        }));
+        self.state.selected_resources = None;
+        self.state.is_loading = true;
+        self.state.is_fetching_streams = false;
+        self.state.stream_error = None;
+        self.state.resource_list_state.select(None);
+        self.state.language_list_state.select(Some(0));
+        self.state.season_list_state.select(Some(0));
+        self.state.episode_list_state.select(Some(0));
+        self.state.language_chosen = false;
+        self.state.available_seasons.clear();
+        if let Some(cached) = self
+            .state
+            .image_cache
+            .get(&item.id)
+            .or_else(|| self.state.search_posters.get(&item.id))
+        {
+            self.state.poster_image = Some((**cached).clone());
+        } else {
+            self.state.poster_image = None;
+        }
+        self.state
+            .set_status(format!("Loading details for {title}..."), 150);
+
+        self.action_sender
+            .send(Action::FetchDetails(item.id, false))
+            .ok();
+    }
+
+    fn select_homepage_category(&mut self, title: String) {
+        let Some(payload) = self.state.homepage_shelf_cache.clone() else {
+            return;
+        };
+        let items = extract_shelf_items(&payload, &title);
+
+        self.state.show_browse_popup = false;
+        self.state.browse_list_state.select(None);
+        self.state.active_screen = Screen::Home;
+        self.state.active_browse_preset = None;
+        self.state.active_addon_catalog = None;
+        self.state.active_homepage_category = Some(title);
+        self.state.is_homepage_mode = true;
+        self.state.is_loading = false;
+        self.state.search_query.clear();
+        self.state.search_error = None;
+        self.state.browse_metrics.clear();
+        self.state.search_results = items;
+        self.state.search_list_state.select(
+            if self.state.search_results.is_empty() {
+                None
+            } else {
+                Some(0)
+            },
+        );
+        if !self.state.search_results.is_empty() {
+            self.prefetch_visible_posters();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_payload() -> serde_json::Value {
+        serde_json::json!({
+            "items": [
+                {
+                    "title": "Top Movies",
+                    "subjects": [
+                        { "subjectId": "1", "title": "Dune", "subjectType": 1, "releaseDate": "2021-10-01" },
+                        { "subjectId": "2", "title": "Arrival", "subjectType": 1, "releaseDate": "2016-11-11" },
+                    ]
+                },
+                {
+                    "title": "🦸🏻Super Hero",
+                    "subjects": [
+                        { "subjectId": "3", "title": "Blue Beetle", "subjectType": 1, "releaseDate": "2023-08-18" },
+                    ]
+                },
+                { "title": "Indian Stars", "subjects": [] },
+                { "title": "Banner" },
+            ]
+        })
+    }
+
+    #[test]
+    fn test_extract_shelf_items_exact_title_match_only() {
+        let payload = sample_payload();
+        let items = extract_shelf_items(&payload, "Top Movies");
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].title, "Dune");
+        assert_eq!(items[1].title, "Arrival");
+    }
+
+    #[test]
+    fn test_extract_shelf_items_no_match_yields_nothing() {
+        let payload = sample_payload();
+        let items = extract_shelf_items(&payload, "Nonexistent Shelf");
+        assert!(items.is_empty());
+    }
+
+    #[test]
+    fn test_extract_shelf_items_dedupes_by_id() {
+        let payload = serde_json::json!({
+            "items": [{
+                "title": "Top Movies",
+                "subjects": [
+                    { "subjectId": "1", "title": "Dune", "subjectType": 1, "releaseDate": "2021" },
+                    { "subjectId": "1", "title": "Dune (dup)", "subjectType": 1, "releaseDate": "2021" },
+                ]
+            }]
+        });
+        let items = extract_shelf_items(&payload, "Top Movies");
+        assert_eq!(items.len(), 1);
+    }
+
+    #[test]
+    fn test_extract_category_titles_skips_empty_rows_and_dedupes() {
+        let payload = sample_payload();
+        let titles = extract_category_titles(&payload);
+        assert_eq!(titles, vec!["Top Movies", "🦸🏻Super Hero"]);
+    }
+
+    #[test]
+    fn test_shelf_subject_to_search_result_maps_fields() {
+        let item = serde_json::json!({
+            "subjectId": "42",
+            "title": "The Bear",
+            "subjectType": 2,
+            "releaseDate": "2022-06-23",
+            "cover": { "url": "https://example.com/cover.jpg" },
+        });
+        let result = shelf_subject_to_search_result(&item).unwrap();
+        assert_eq!(result.id, "42");
+        assert_eq!(result.title, "The Bear");
+        assert_eq!(result.stype, 2);
+        assert_eq!(result.release_year, "2022");
+        assert_eq!(result.cover_url.as_deref(), Some("https://example.com/cover.jpg"));
+    }
+
+    #[test]
+    fn test_shelf_subject_to_search_result_rejects_missing_id() {
+        let item = serde_json::json!({ "title": "No ID" });
+        assert!(shelf_subject_to_search_result(&item).is_none());
+    }
+}

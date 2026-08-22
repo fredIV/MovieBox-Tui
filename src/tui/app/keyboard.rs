@@ -104,7 +104,7 @@ impl App {
                 )
                 .len()
             } else {
-                crate::tui::state::BrowsePreset::ALL.len()
+                crate::tui::state::BrowsePreset::ALL.len() + self.state.homepage_categories.len()
             };
 
             match key.code {
@@ -141,6 +141,15 @@ impl App {
                         crate::tui::state::BrowsePreset::ALL.get(index).copied()
                     {
                         self.action_sender.send(Action::SelectBrowse(preset)).ok();
+                    } else if let Some(category) = self
+                        .state
+                        .homepage_categories
+                        .get(index - crate::tui::state::BrowsePreset::ALL.len())
+                        .cloned()
+                    {
+                        self.action_sender
+                            .send(Action::SelectHomepageCategory(category))
+                            .ok();
                     }
                 }
                 _ => {}

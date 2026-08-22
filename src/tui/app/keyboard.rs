@@ -106,7 +106,7 @@ impl App {
                 )
                 .len()
             } else if is_fourkhdhub {
-                crate::providers::fourkhdhub::GENRE_CATEGORIES.len()
+                1 + crate::providers::fourkhdhub::GENRE_CATEGORIES.len()
             } else {
                 crate::tui::state::BrowsePreset::ALL.len() + self.state.homepage_categories.len()
             };
@@ -142,8 +142,12 @@ impl App {
                                 .ok();
                         }
                     } else if is_fourkhdhub {
-                        if let Some((_, slug)) =
-                            crate::providers::fourkhdhub::GENRE_CATEGORIES.get(index)
+                        if index == 0 {
+                            self.action_sender
+                                .send(Action::SelectFourKHdHubTopRated)
+                                .ok();
+                        } else if let Some((_, slug)) =
+                            crate::providers::fourkhdhub::GENRE_CATEGORIES.get(index - 1)
                         {
                             self.action_sender
                                 .send(Action::SelectFourKHdHubCategory(slug.to_string()))

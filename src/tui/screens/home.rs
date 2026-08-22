@@ -1733,9 +1733,12 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &mut AppState, theme: &Theme) 
                 .map(|target| target.label)
                 .collect()
         } else if state.active_provider == crate::providers::models::ProviderKind::FourKHdHub {
-            crate::providers::fourkhdhub::GENRE_CATEGORIES
-                .iter()
-                .map(|(label, _)| label.to_string())
+            std::iter::once("Top Rated".to_string())
+                .chain(
+                    crate::providers::fourkhdhub::GENRE_CATEGORIES
+                        .iter()
+                        .map(|(label, _)| label.to_string()),
+                )
                 .collect()
         } else {
             state.browse_menu_labels()

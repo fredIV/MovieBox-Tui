@@ -163,4 +163,7 @@ pub enum Action {
     SelectFourKHdHubCategory(String),
     FourKHdHubCategoryReady(u64, serde_json::Value),
     FourKHdHubCategoryFailed(u64, String),
+    SelectFourKHdHubTopRated,
+    FourKHdHubTopRatedReady(u64, Vec<crate::tui::state::SearchResult>),
+    FourKHdHubTopRatedFailed(u64, String),
 }

@@ -4,6 +4,19 @@ use crate::tui::{action::Action, state::Screen, state::SearchResult};
 
 const TOP_MOVIES_SHELF_TITLE: &str = "Top Movies";
 
+/// Descending by rating, with unmatched titles (no TMDb rating found)
+/// sinking to the bottom rather than being dropped, so a lookup miss still
+/// shows the title, matching how known-vs-unknown metrics are already
+/// ordered for MovieBox's browse presets.
+fn compare_ratings_desc(left: Option<f64>, right: Option<f64>) -> std::cmp::Ordering {
+    match (left, right) {
+        (Some(l), Some(r)) => r.partial_cmp(&l).unwrap_or(std::cmp::Ordering::Equal),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => std::cmp::Ordering::Equal,
+    }
+}
+
 fn shelf_subject_to_search_result(
     item: &serde_json::Value,
     provider: ProviderKind,
@@ -121,6 +134,15 @@ impl App {
                 self.apply_fourkhdhub_category(request_id, payload);
             }
             Action::FourKHdHubCategoryFailed(request_id, error) => {
+                self.fail_fourkhdhub_category(request_id, error);
+            }
+            Action::SelectFourKHdHubTopRated => {
+                self.select_fourkhdhub_top_rated();
+            }
+            Action::FourKHdHubTopRatedReady(request_id, results) => {
+                self.apply_fourkhdhub_top_rated(request_id, results);
+            }
+            Action::FourKHdHubTopRatedFailed(request_id, error) => {
                 self.fail_fourkhdhub_category(request_id, error);
             }
             _ => return None,
@@ -307,11 +329,135 @@ impl App {
         self.state.is_loading = false;
         self.state.search_error = Some(error);
     }
+
+    /// 4KHDHub has no real "top rated" of its own (its "imdb" category
+    /// turned out to be the entire catalog under another name, same page
+    /// count as everything else). This pulls a page of movies, enriches
+    /// each with a real TMDb rating, and sorts by that instead.
+    fn select_fourkhdhub_top_rated(&mut self) {
+        self.state.active_fourkhdhub_request = self.state.active_fourkhdhub_request.wrapping_add(1);
+        let request_id = self.state.active_fourkhdhub_request;
+
+        self.state.show_browse_popup = false;
+        self.state.browse_list_state.select(None);
+        self.state.active_screen = Screen::Home;
+        self.state.active_browse_preset = None;
+        self.state.active_addon_catalog = None;
+        self.state.active_homepage_category = Some("Top Rated".to_string());
+        self.state.is_homepage_mode = true;
+        self.state.is_loading = true;
+        self.state.search_query.clear();
+        self.state.search_error = None;
+        self.state.browse_metrics.clear();
+        self.state.search_results.clear();
+        self.state.search_list_state.select(None);
+
+        let Some(tmdb) = self.service.tmdb_client.clone() else {
+            self.action_sender
+                .send(Action::FourKHdHubTopRatedFailed(
+                    request_id,
+                    "Top Rated needs a TMDB API key. Set MOVIEBOX_TMDB_API_KEY and restart."
+                        .to_string(),
+                ))
+                .ok();
+            return;
+        };
+
+        let service = self.service.clone();
+        let sender = self.action_sender.clone();
+        tokio::spawn(async move {
+            let mut candidates = Vec::new();
+            for page in 1..=2 {
+                match service.fourkhdhub_category("movies", page).await {
+                    Ok(payload) => {
+                        let subjects = payload
+                            .get("results")
+                            .and_then(|r| r.as_array())
+                            .and_then(|a| a.first())
+                            .and_then(|g| g.get("subjects"))
+                            .and_then(|s| s.as_array())
+                            .cloned()
+                            .unwrap_or_default();
+                        candidates.extend(subjects.iter().filter_map(|item| {
+                            shelf_subject_to_search_result(item, ProviderKind::FourKHdHub)
+                        }));
+                    }
+                    Err(error) => {
+                        if candidates.is_empty() {
+                            sender
+                                .send(Action::FourKHdHubTopRatedFailed(request_id, error))
+                                .ok();
+                            return;
+                        }
+                        break;
+                    }
+                }
+            }
+
+            let mut rated: Vec<(SearchResult, Option<f64>)> = Vec::with_capacity(candidates.len());
+            for item in candidates {
+                let rating = tmdb
+                    .find_match("movie", &item.title, &item.release_year)
+                    .await
+                    .map(|m| m.rating);
+                rated.push((item, rating));
+            }
+            rated.sort_by(|(_, left), (_, right)| compare_ratings_desc(*left, *right));
+
+            let results = rated.into_iter().map(|(item, _)| item).collect();
+            sender
+                .send(Action::FourKHdHubTopRatedReady(request_id, results))
+                .ok();
+        });
+    }
+
+    fn apply_fourkhdhub_top_rated(&mut self, request_id: u64, results: Vec<SearchResult>) {
+        if request_id != self.state.active_fourkhdhub_request {
+            return;
+        }
+        self.state.is_loading = false;
+        self.state.search_results = results;
+        self.state.search_list_state.select(
+            if self.state.search_results.is_empty() {
+                None
+            } else {
+                Some(0)
+            },
+        );
+        if !self.state.search_results.is_empty() {
+            self.prefetch_visible_posters();
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_compare_ratings_desc_higher_rating_first() {
+        assert_eq!(
+            compare_ratings_desc(Some(8.5), Some(6.0)),
+            std::cmp::Ordering::Less
+        );
+    }
+
+    #[test]
+    fn test_compare_ratings_desc_unmatched_sinks_to_bottom() {
+        assert_eq!(
+            compare_ratings_desc(Some(1.0), None),
+            std::cmp::Ordering::Less
+        );
+        assert_eq!(
+            compare_ratings_desc(None, Some(1.0)),
+            std::cmp::Ordering::Greater
+        );
+    }
+
+    #[test]
+    fn test_compare_ratings_desc_both_unmatched_are_equal() {
+        assert_eq!(compare_ratings_desc(None, None), std::cmp::Ordering::Equal);
+    }
 
     fn sample_payload() -> serde_json::Value {
         serde_json::json!({

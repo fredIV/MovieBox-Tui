@@ -258,7 +258,10 @@ impl App {
             | Action::SelectHomepageCategory(..)
             | Action::SelectFourKHdHubCategory(..)
             | Action::FourKHdHubCategoryReady(..)
-            | Action::FourKHdHubCategoryFailed(..) => {
+            | Action::FourKHdHubCategoryFailed(..)
+            | Action::SelectFourKHdHubTopRated
+            | Action::FourKHdHubTopRatedReady(..)
+            | Action::FourKHdHubTopRatedFailed(..) => {
                 self.handle_shelves(action).await;
             }
 

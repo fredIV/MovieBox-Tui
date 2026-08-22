@@ -83,3 +83,73 @@ async fn test_open_continue_watching_navigates_to_details_screen() {
 
     app.state_mut().history.clear();
 }
+
+#[tokio::test]
+async fn test_remove_continue_watching_deletes_selected_item() {
+    let mut app = App::new();
+    app.state_mut().history.clear();
+    app.state_mut()
+        .history
+        .recent
+        .push(in_progress_item("mb_keep", "Keep Me", 1, 1000));
+    app.state_mut()
+        .history
+        .recent
+        .push(in_progress_item("mb_remove", "Remove Me", 1, 2000));
+
+    app.state_mut().continue_watching_focus = true;
+    // Newest first, so index 0 is "mb_remove".
+    app.state_mut()
+        .continue_watching_landing_state
+        .select(Some(0));
+
+    app.handle_action(Action::RemoveContinueWatching).await;
+
+    let remaining = app.state().continue_watching_items();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].subject_id, "mb_keep");
+
+    app.state_mut().history.clear();
+}
+
+#[tokio::test]
+async fn test_remove_continue_watching_clears_focus_when_list_empties() {
+    let mut app = App::new();
+    app.state_mut().history.clear();
+    app.state_mut()
+        .history
+        .recent
+        .push(in_progress_item("mb_only", "Only One", 1, 1000));
+
+    app.state_mut().continue_watching_focus = true;
+    app.state_mut()
+        .continue_watching_landing_state
+        .select(Some(0));
+
+    app.handle_action(Action::RemoveContinueWatching).await;
+
+    assert!(app.state().continue_watching_items().is_empty());
+    assert!(!app.state().continue_watching_focus);
+    assert_eq!(app.state().continue_watching_landing_state.selected(), None);
+
+    app.state_mut().history.clear();
+}
+
+#[tokio::test]
+async fn test_remove_continue_watching_with_no_selection_is_a_no_op() {
+    let mut app = App::new();
+    app.state_mut().history.clear();
+    app.state_mut()
+        .history
+        .recent
+        .push(in_progress_item("mb_untouched", "Untouched", 1, 1000));
+
+    app.state_mut().continue_watching_focus = true;
+    app.state_mut().continue_watching_landing_state.select(None);
+
+    app.handle_action(Action::RemoveContinueWatching).await;
+
+    assert_eq!(app.state().continue_watching_items().len(), 1);
+
+    app.state_mut().history.clear();
+}

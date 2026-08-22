@@ -176,6 +176,10 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
             Span::styled("Favorite / Unfavorite (Details)", theme.text),
         ]));
         help_text.push(Line::from(vec![
+            Span::styled("    [d]            ", theme.header),
+            Span::styled("Remove from Continue Watching", theme.text),
+        ]));
+        help_text.push(Line::from(vec![
             Span::styled("    /browse        ", theme.header),
             Span::styled("Browse Movies & Series Categories", theme.text),
         ]));

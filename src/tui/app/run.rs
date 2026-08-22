@@ -196,7 +196,8 @@ impl App {
             | Action::TabPane
             | Action::BackTabPane
             | Action::SelectLanguage(..)
-            | Action::OpenContinueWatching(..) => {
+            | Action::OpenContinueWatching(..)
+            | Action::RemoveContinueWatching => {
                 self.handle_navigation(action).await;
             }
 

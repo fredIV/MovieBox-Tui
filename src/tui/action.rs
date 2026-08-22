@@ -148,6 +148,7 @@ pub enum Action {
     ShowFavorites,
     OpenFavorite(usize),
     OpenContinueWatching(usize),
+    RemoveContinueWatching,
     PlayNextEpisode {
         subject_id: String,
         season: usize,

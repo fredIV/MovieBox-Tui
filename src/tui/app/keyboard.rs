@@ -587,6 +587,13 @@ impl App {
                         KeyCode::Char('*') if self.state.favorites_available() => {
                             self.action_sender.send(Action::ToggleFavorite).ok();
                         }
+                        KeyCode::Char('d') | KeyCode::Char('D')
+                            if self.state.continue_watching_focus =>
+                        {
+                            self.action_sender
+                                .send(Action::RemoveContinueWatching)
+                                .ok();
+                        }
                         KeyCode::Char(c)
                             if (key.modifiers.is_empty()
                                 || key.modifiers == KeyModifiers::SHIFT) =>

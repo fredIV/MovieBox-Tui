@@ -423,6 +423,40 @@ impl App {
             .send(Action::FetchDetails(subject_id, false))
             .ok();
     }
+
+    fn remove_continue_watching(&mut self) {
+        let Some(index) = self.state.continue_watching_landing_state.selected() else {
+            return;
+        };
+        let Some(item) = self
+            .state
+            .continue_watching_items()
+            .get(index)
+            .map(|item| (*item).clone())
+        else {
+            return;
+        };
+        let title = item.title.clone();
+        self.state
+            .history
+            .remove(&item.provider, &item.subject_id, item.season, item.episode);
+
+        let remaining = self.state.continue_watching_items().len();
+        if remaining == 0 {
+            self.state.continue_watching_focus = false;
+            self.state.continue_watching_landing_state.select(None);
+        } else {
+            self.state
+                .continue_watching_landing_state
+                .select(Some(index.min(remaining - 1)));
+        }
+
+        self.state.notify(
+            crate::tui::overlay::NotificationKind::Info,
+            "Continue Watching",
+            format!("Removed \"{title}\" from Continue Watching."),
+        );
+    }
 }
 
 impl App {
@@ -557,6 +591,10 @@ impl App {
 
             Action::OpenContinueWatching(index) => {
                 self.open_continue_watching(index);
+            }
+
+            Action::RemoveContinueWatching => {
+                self.remove_continue_watching();
             }
 
             Action::MoveUp => {

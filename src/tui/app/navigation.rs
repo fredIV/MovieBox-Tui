@@ -373,6 +373,56 @@ impl App {
             .or_else(|| item.get("_fourk_release"))
             .and_then(|value| serde_json::from_value(value.clone()).ok())
     }
+
+    fn open_continue_watching(&mut self, index: usize) {
+        let Some(item) = self
+            .state
+            .continue_watching_items()
+            .get(index)
+            .map(|item| (*item).clone())
+        else {
+            return;
+        };
+        let subject_id = item.subject_id.clone();
+        let title = item.title.clone();
+
+        self.state.active_screen = Screen::Details;
+        self.state.active_subject_id = Some(subject_id.clone());
+        self.state.selected_details = Some(serde_json::json!({
+            "id": subject_id.clone(),
+            "subjectId": subject_id.clone(),
+            "title": item.title,
+            "subjectType": item.stype,
+            "releaseDate": item.release_year,
+            "cover": { "url": item.cover_url },
+        }));
+        self.state.selected_resources = None;
+        self.state.is_loading = true;
+        self.state.is_fetching_streams = false;
+        self.state.stream_error = None;
+        self.state.resource_list_state.select(None);
+        self.state.language_list_state.select(Some(0));
+        self.state.season_list_state.select(Some(0));
+        self.state.episode_list_state.select(Some(0));
+        self.state.language_chosen = false;
+        self.state.available_seasons.clear();
+        if let Some(cached) = self
+            .state
+            .image_cache
+            .get(&subject_id)
+            .or_else(|| self.state.search_posters.get(&subject_id))
+        {
+            self.state.poster_image = Some((**cached).clone());
+        } else {
+            self.state.poster_image = None;
+        }
+        self.state
+            .set_status(format!("Loading details for {title}..."), 150);
+
+        self.action_sender
+            .send(Action::FetchDetails(subject_id, false))
+            .ok();
+    }
 }
 
 impl App {
@@ -408,6 +458,11 @@ impl App {
                 if self.state.favorites_focus {
                     self.state.favorites_focus = false;
                     self.state.favorites_landing_state.select(None);
+                    return None;
+                }
+                if self.state.continue_watching_focus {
+                    self.state.continue_watching_focus = false;
+                    self.state.continue_watching_landing_state.select(None);
                     return None;
                 }
                 match self.state.active_screen {
@@ -495,6 +550,10 @@ impl App {
                 }
             }
 
+            Action::OpenContinueWatching(index) => {
+                self.open_continue_watching(index);
+            }
+
             Action::MoveUp => {
                 if self.state.player_picker_popup {
                     let i = match self.state.player_picker_state.selected() {
@@ -518,11 +577,32 @@ impl App {
                 }
                 match self.state.active_screen {
                     Screen::Home => {
+                        if self.state.continue_watching_focus {
+                            let current = self
+                                .state
+                                .continue_watching_landing_state
+                                .selected()
+                                .unwrap_or(0);
+                            if current > 0 {
+                                self.state
+                                    .continue_watching_landing_state
+                                    .select(Some(current - 1));
+                            }
+                            return None;
+                        }
                         if self.state.favorites_focus {
                             let current =
                                 self.state.favorites_landing_state.selected().unwrap_or(0);
                             if current > 0 {
                                 self.state.favorites_landing_state.select(Some(current - 1));
+                            } else if self.state.continue_watching_visible() {
+                                self.state.favorites_focus = false;
+                                let last =
+                                    self.state.continue_watching_items().len().saturating_sub(1);
+                                self.state.continue_watching_focus = true;
+                                self.state
+                                    .continue_watching_landing_state
+                                    .select(Some(last));
                             }
                             return None;
                         }
@@ -600,6 +680,24 @@ impl App {
                 }
                 match self.state.active_screen {
                     Screen::Home => {
+                        if self.state.continue_watching_focus {
+                            let total = self.state.continue_watching_items().len();
+                            let current = self
+                                .state
+                                .continue_watching_landing_state
+                                .selected()
+                                .unwrap_or(0);
+                            if current + 1 < total {
+                                self.state
+                                    .continue_watching_landing_state
+                                    .select(Some(current + 1));
+                            } else if self.state.favorites_landing_visible() {
+                                self.state.continue_watching_focus = false;
+                                self.state.favorites_focus = true;
+                                self.state.favorites_landing_state.select(Some(0));
+                            }
+                            return None;
+                        }
                         if self.state.favorites_focus {
                             let total = self.state.favorites_landing_items().len();
                             let current =
@@ -611,11 +709,16 @@ impl App {
                         }
                         if self.state.search_results.is_empty()
                             && self.state.search_query.trim().is_empty()
-                            && self.state.favorites_landing_visible()
                         {
-                            self.state.favorites_focus = true;
-                            self.state.favorites_landing_state.select(Some(0));
-                            return None;
+                            if self.state.continue_watching_visible() {
+                                self.state.continue_watching_focus = true;
+                                self.state.continue_watching_landing_state.select(Some(0));
+                                return None;
+                            } else if self.state.favorites_landing_visible() {
+                                self.state.favorites_focus = true;
+                                self.state.favorites_landing_state.select(Some(0));
+                                return None;
+                            }
                         }
                         let current = self.state.search_list_state.selected().unwrap_or(0);
                         if current + 1 < self.state.search_results.len() {
@@ -800,6 +903,14 @@ impl App {
                 if self.state.favorites_focus {
                     if let Some(idx) = self.state.favorites_landing_state.selected() {
                         self.action_sender.send(Action::OpenFavorite(idx)).ok();
+                    }
+                    return None;
+                }
+                if self.state.continue_watching_focus {
+                    if let Some(idx) = self.state.continue_watching_landing_state.selected() {
+                        self.action_sender
+                            .send(Action::OpenContinueWatching(idx))
+                            .ok();
                     }
                     return None;
                 }

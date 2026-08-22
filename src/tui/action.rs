@@ -147,4 +147,11 @@ pub enum Action {
     ToggleFavorite,
     ShowFavorites,
     OpenFavorite(usize),
+    OpenContinueWatching(usize),
+    PlayNextEpisode {
+        subject_id: String,
+        season: usize,
+        episode: usize,
+        resource_index: usize,
+    },
 }

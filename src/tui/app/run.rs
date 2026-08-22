@@ -187,7 +187,8 @@ impl App {
             | Action::GoBack
             | Action::TabPane
             | Action::BackTabPane
-            | Action::SelectLanguage(..) => {
+            | Action::SelectLanguage(..)
+            | Action::OpenContinueWatching(..) => {
                 self.handle_navigation(action).await;
             }
 
@@ -230,7 +231,8 @@ impl App {
             | Action::UpdateProgress { .. }
             | Action::ReconcileHistory
             | Action::PlayerCrashed(..)
-            | Action::PlayerExited(..) => {
+            | Action::PlayerExited(..)
+            | Action::PlayNextEpisode { .. } => {
                 self.handle_playback(action).await;
             }
 

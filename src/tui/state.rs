@@ -187,6 +187,9 @@ pub struct AppState {
     pub favorites: crate::favorites::FavoritesManager,
     pub favorites_focus: bool,
     pub favorites_landing_state: ListState,
+    pub continue_watching_focus: bool,
+    pub continue_watching_landing_state: ListState,
+    pub autoplay_next_episode: bool,
 }
 
 impl Default for AppState {
@@ -332,6 +335,9 @@ impl Default for AppState {
             favorites: crate::favorites::FavoritesManager::new(),
             favorites_focus: false,
             favorites_landing_state: ListState::default(),
+            continue_watching_focus: false,
+            continue_watching_landing_state: ListState::default(),
+            autoplay_next_episode: true,
         }
     }
 }
@@ -420,6 +426,8 @@ impl AppState {
         self.is_homepage_mode = false;
         self.favorites_focus = false;
         self.favorites_landing_state.select(None);
+        self.continue_watching_focus = false;
+        self.continue_watching_landing_state.select(None);
     }
 
     pub fn clear_details_state(&mut self) {
@@ -455,6 +463,25 @@ impl AppState {
     pub fn favorites_landing_items(&self) -> Vec<&crate::favorites::FavoriteItem> {
         let mut items: Vec<&crate::favorites::FavoriteItem> = self.favorites.items.iter().collect();
         items.sort_by_key(|item| std::cmp::Reverse(item.added_at));
+        items.truncate(5);
+        items
+    }
+
+    pub fn continue_watching_visible(&self) -> bool {
+        self.favorites_available() && !self.continue_watching_items().is_empty()
+    }
+
+    /// Up to 5 most-recently-watched in-progress titles, newest first. This
+    /// is the fixed set the landing row navigates over; the rest are
+    /// reachable via `/history`.
+    pub fn continue_watching_items(&self) -> Vec<&crate::history::WatchHistoryItem> {
+        let mut items: Vec<&crate::history::WatchHistoryItem> = self
+            .history
+            .recent
+            .iter()
+            .filter(|item| item.is_in_progress())
+            .collect();
+        items.sort_by_key(|item| std::cmp::Reverse(item.timestamp));
         items.truncate(5);
         items
     }

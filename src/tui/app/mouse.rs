@@ -309,10 +309,33 @@ impl App {
                 self.handle_home_util_click(col, area.width);
                 return None;
             }
-            if self.state.favorites_landing_visible()
-                && self.handle_favorites_landing_click(col, row, vertical_chunks[6])
-            {
-                return None;
+            if self.state.continue_watching_visible() || self.state.favorites_landing_visible() {
+                let landing_area = vertical_chunks[6];
+                let mut y = landing_area.y;
+                if self.state.continue_watching_visible() {
+                    let sub_area = Rect {
+                        y,
+                        height: landing_area.height.saturating_sub(y - landing_area.y),
+                        ..landing_area
+                    };
+                    let used = self.continue_watching_landing_height(sub_area);
+                    if self.handle_continue_watching_landing_click(col, row, sub_area) {
+                        return None;
+                    }
+                    if used > 0 {
+                        y += used + 1;
+                    }
+                }
+                if self.state.favorites_landing_visible() {
+                    let sub_area = Rect {
+                        y,
+                        height: landing_area.height.saturating_sub(y - landing_area.y),
+                        ..landing_area
+                    };
+                    if self.handle_favorites_landing_click(col, row, sub_area) {
+                        return None;
+                    }
+                }
             }
 
             centered_width_rect(vertical_chunks[4], search_width)
@@ -364,6 +387,8 @@ impl App {
             self.state.input_mode = InputMode::Editing;
             self.state.favorites_focus = false;
             self.state.favorites_landing_state.select(None);
+            self.state.continue_watching_focus = false;
+            self.state.continue_watching_landing_state.select(None);
             return None;
         }
 
@@ -404,6 +429,86 @@ impl App {
         None
     }
 
+    /// Mirrors the layout math in
+    /// `screens::home::render_continue_watching_landing` so the Favorites
+    /// card below it gets stacked at the right `y`, without depending on
+    /// whether the click landed inside this card.
+    fn continue_watching_landing_height(&self, area: Rect) -> u16 {
+        let row_count = self.state.continue_watching_items().len() as u16;
+        if row_count == 0 || area.height < 2 || area.width < 20 {
+            return 0;
+        }
+        let total_in_progress = self
+            .state
+            .history
+            .recent
+            .iter()
+            .filter(|item| item.is_in_progress())
+            .count();
+        let overflow = total_in_progress.saturating_sub(row_count as usize);
+        let overflow_row = u16::from(overflow > 0);
+        (1 + row_count + overflow_row).min(area.height)
+    }
+
+    /// Mirrors the layout math in
+    /// `screens::home::render_continue_watching_landing` so hitboxes stay in
+    /// sync with what's drawn. Returns `true` if the click landed inside the
+    /// card (handled either way).
+    fn handle_continue_watching_landing_click(&mut self, col: u16, row: u16, area: Rect) -> bool {
+        let row_count = self.state.continue_watching_items().len() as u16;
+        if row_count == 0 || area.height < 2 || area.width < 20 {
+            return false;
+        }
+        let total_in_progress = self
+            .state
+            .history
+            .recent
+            .iter()
+            .filter(|item| item.is_in_progress())
+            .count();
+        let overflow = total_in_progress.saturating_sub(row_count as usize);
+        let overflow_row = u16::from(overflow > 0);
+        let card_width = area.width.clamp(20, 56);
+        let content_height = (1 + row_count + overflow_row).min(area.height);
+        let card = Rect {
+            x: area.x + area.width.saturating_sub(card_width) / 2,
+            y: area.y,
+            width: card_width,
+            height: content_height,
+        };
+        if !card.contains(ratatui::layout::Position::new(col, row)) {
+            return false;
+        }
+
+        let rel_row = row - card.y;
+        if rel_row == 0 {
+            // Header row; no action.
+        } else if rel_row <= row_count {
+            let idx = (rel_row - 1) as usize;
+            let prev_selected = if self.state.continue_watching_focus {
+                self.state.continue_watching_landing_state.selected()
+            } else {
+                None
+            };
+            self.state.favorites_focus = false;
+            self.state.continue_watching_focus = true;
+            self.state.continue_watching_landing_state.select(Some(idx));
+            if prev_selected == Some(idx) {
+                self.action_sender
+                    .send(Action::OpenContinueWatching(idx))
+                    .ok();
+            }
+        } else if overflow > 0 && rel_row == row_count + 1 {
+            self.action_sender
+                .send(Action::Search {
+                    query: "/history".to_string(),
+                    force_refresh: false,
+                })
+                .ok();
+        }
+        true
+    }
+
     /// Mirrors the layout math in `screens::home::render_favorites_landing`
     /// so hitboxes stay in sync with what's drawn. Returns `true` if the
     /// click landed inside the favorites card (handled either way).
@@ -441,6 +546,7 @@ impl App {
             } else {
                 None
             };
+            self.state.continue_watching_focus = false;
             self.state.favorites_focus = true;
             self.state.favorites_landing_state.select(Some(idx));
             if prev_selected == Some(idx) {

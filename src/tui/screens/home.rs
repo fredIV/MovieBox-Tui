@@ -192,9 +192,11 @@ fn render_search_state(
     frame.render_widget(Paragraph::new(line).alignment(Alignment::Center), rows[1]);
 }
 
-fn render_favorites_landing(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
+/// Renders the Favorites landing card and returns the height it used (0 if
+/// nothing was drawn), so callers can stack another card below it.
+fn render_favorites_landing(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) -> u16 {
     if area.height < 2 || area.width < 20 {
-        return;
+        return 0;
     }
 
     let items: Vec<crate::favorites::FavoriteItem> = state
@@ -203,7 +205,7 @@ fn render_favorites_landing(frame: &mut Frame, area: Rect, state: &AppState, the
         .cloned()
         .collect();
     if items.is_empty() {
-        return;
+        return 0;
     }
 
     let overflow = state.favorites.items.len().saturating_sub(items.len());
@@ -278,13 +280,134 @@ fn render_favorites_landing(frame: &mut Frame, area: Rect, state: &AppState, the
     if overflow > 0 {
         if let Some(row_area) = sections.last() {
             frame.render_widget(
-                Paragraph::new(format!("+{overflow} more \u{2014} /favorites"))
+                Paragraph::new(format!("+{overflow} more • /favorites"))
                     .style(theme.text_dim)
                     .alignment(Alignment::Center),
                 *row_area,
             );
         }
     }
+
+    content_height
+}
+
+/// Renders the Continue Watching landing card and returns the height it
+/// used (0 if nothing was drawn), so callers can stack another card below it.
+fn render_continue_watching_landing(
+    frame: &mut Frame,
+    area: Rect,
+    state: &AppState,
+    theme: &Theme,
+) -> u16 {
+    if area.height < 2 || area.width < 20 {
+        return 0;
+    }
+
+    let items: Vec<crate::history::WatchHistoryItem> = state
+        .continue_watching_items()
+        .into_iter()
+        .cloned()
+        .collect();
+    if items.is_empty() {
+        return 0;
+    }
+
+    let total_in_progress = state
+        .history
+        .recent
+        .iter()
+        .filter(|item| item.is_in_progress())
+        .count();
+    let overflow = total_in_progress.saturating_sub(items.len());
+    let card_width = area.width.clamp(20, 56);
+    let row_count = items.len() as u16;
+    let overflow_row = u16::from(overflow > 0);
+    let content_height = (1 + row_count + overflow_row).min(area.height);
+
+    let card = Rect {
+        x: area.x + area.width.saturating_sub(card_width) / 2,
+        y: area.y,
+        width: card_width,
+        height: content_height,
+    };
+
+    let mut constraints = vec![Constraint::Length(1)];
+    constraints.extend(std::iter::repeat_n(Constraint::Length(1), items.len()));
+    if overflow > 0 {
+        constraints.push(Constraint::Length(1));
+    }
+    let sections = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints(constraints)
+        .split(card);
+
+    let header_style = if state.continue_watching_focus {
+        theme.title
+    } else {
+        theme.subtext1
+    };
+    frame.render_widget(
+        Paragraph::new("Continue Watching")
+            .style(header_style)
+            .alignment(Alignment::Center),
+        sections[0],
+    );
+
+    let selected = if state.continue_watching_focus {
+        state.continue_watching_landing_state.selected()
+    } else {
+        None
+    };
+
+    for (i, item) in items.iter().enumerate() {
+        let Some(row_area) = sections.get(1 + i) else {
+            break;
+        };
+        let is_selected = selected == Some(i);
+        let prefix = if is_selected {
+            if state.basic_terminal { "> " } else { "▌ " }
+        } else {
+            "  "
+        };
+        let title_style = if is_selected {
+            theme.title.add_modifier(Modifier::BOLD)
+        } else {
+            theme.text
+        };
+        let progress_tag = if item.stype == 2 {
+            format!("S{:02}E{:02}", item.season, item.episode)
+        } else {
+            item.progress_percentage()
+                .map(|p| format!("{p:.0}%"))
+                .unwrap_or_default()
+        };
+        let max_title_width = row_area
+            .width
+            .saturating_sub(6 + crate::tui::text::width(&progress_tag) as u16)
+            as usize;
+        let line = Line::from(vec![
+            Span::styled(prefix, theme.accent),
+            Span::styled(
+                crate::tui::text::truncate_width(&item.title, max_title_width),
+                title_style,
+            ),
+            Span::styled(format!("  {progress_tag}"), theme.text_dim),
+        ]);
+        frame.render_widget(Paragraph::new(line), *row_area);
+    }
+
+    if overflow > 0 {
+        if let Some(row_area) = sections.last() {
+            frame.render_widget(
+                Paragraph::new(format!("+{overflow} more • /history"))
+                    .style(theme.text_dim)
+                    .alignment(Alignment::Center),
+                *row_area,
+            );
+        }
+    }
+
+    content_height
 }
 
 fn search_content(
@@ -475,8 +598,28 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &mut AppState, theme: &Theme) 
             );
         }
 
-        if state.favorites_landing_visible() {
-            render_favorites_landing(frame, vertical_chunks[6], state, theme);
+        if state.continue_watching_visible() || state.favorites_landing_visible() {
+            let landing_area = vertical_chunks[6];
+            let mut y = landing_area.y;
+            if state.continue_watching_visible() {
+                let sub_area = Rect {
+                    y,
+                    height: landing_area.height.saturating_sub(y - landing_area.y),
+                    ..landing_area
+                };
+                let used = render_continue_watching_landing(frame, sub_area, state, theme);
+                if used > 0 {
+                    y += used + 1;
+                }
+            }
+            if state.favorites_landing_visible() {
+                let sub_area = Rect {
+                    y,
+                    height: landing_area.height.saturating_sub(y - landing_area.y),
+                    ..landing_area
+                };
+                render_favorites_landing(frame, sub_area, state, theme);
+            }
         }
 
         let ctrl_s = crate::tui::text::ctrl_key("S");

@@ -569,6 +569,8 @@ impl App {
                             self.state.input_mode = InputMode::Editing;
                             self.state.favorites_focus = false;
                             self.state.favorites_landing_state.select(None);
+                            self.state.continue_watching_focus = false;
+                            self.state.continue_watching_landing_state.select(None);
                             if c == '/' {
                                 self.state.search_query.clear();
                             }

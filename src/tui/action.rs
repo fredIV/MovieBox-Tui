@@ -160,4 +160,7 @@ pub enum Action {
     HomepageShelvesReady(serde_json::Value),
     OpenTopMovie(usize),
     SelectHomepageCategory(String),
+    SelectFourKHdHubCategory(String),
+    FourKHdHubCategoryReady(u64, serde_json::Value),
+    FourKHdHubCategoryFailed(u64, String),
 }

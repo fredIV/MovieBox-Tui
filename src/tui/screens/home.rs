@@ -135,6 +135,8 @@ fn render_search_state(
                 format!("Loading {}{dots}", preset.label())
             } else if let Some(catalog) = &state.active_addon_catalog {
                 format!("Loading {}{dots}", catalog.label)
+            } else if let Some(category) = &state.active_homepage_category {
+                format!("Loading {category}{dots}")
             } else if state.is_homepage_mode {
                 format!("Loading discover{dots}")
             } else if !state.search_query.trim().is_empty() {
@@ -1729,6 +1731,11 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &mut AppState, theme: &Theme) 
             crate::providers::addons::models::curated_catalog_presets(&state.installed_addons)
                 .into_iter()
                 .map(|target| target.label)
+                .collect()
+        } else if state.active_provider == crate::providers::models::ProviderKind::FourKHdHub {
+            crate::providers::fourkhdhub::GENRE_CATEGORIES
+                .iter()
+                .map(|(label, _)| label.to_string())
                 .collect()
         } else {
             state.browse_menu_labels()

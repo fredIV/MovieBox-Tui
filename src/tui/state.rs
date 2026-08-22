@@ -201,6 +201,7 @@ pub struct AppState {
     pub top_movies_focus: bool,
     pub top_movies_landing_state: ListState,
     pub active_homepage_category: Option<String>,
+    pub active_fourkhdhub_request: u64,
     pub tmdb_available: bool,
 }
 
@@ -361,6 +362,7 @@ impl Default for AppState {
             top_movies_focus: false,
             top_movies_landing_state: ListState::default(),
             active_homepage_category: None,
+            active_fourkhdhub_request: 0,
             tmdb_available: false,
         }
     }

@@ -66,6 +66,23 @@ impl MovieBoxService {
         self.client.suggest(query).await.map_err(|e| e.to_string())
     }
 
+    /// Fetches a 4KHDHub genre archive page, e.g. `slug = "action"`.
+    pub async fn fourkhdhub_category(
+        &self,
+        slug: &str,
+        page: usize,
+    ) -> Result<serde_json::Value, String> {
+        let fourk = self
+            .fourk_client
+            .as_ref()
+            .ok_or_else(|| "4KHDHub provider is unavailable".to_string())?;
+        fourk
+            .category(slug, page)
+            .await
+            .map(|items| crate::providers::fourkhdhub::search_to_moviebox_json(&items))
+            .map_err(|error| error.to_string())
+    }
+
     pub async fn search(
         &self,
         provider: ProviderKind,

@@ -60,6 +60,27 @@ impl FourKHdHubClient {
         parser::parse_search(&self.base_url, &html)
     }
 
+    /// The site organizes its own catalog into `/category/{slug}/` archive
+    /// pages (genres, OTT platforms, languages) using the same card markup
+    /// as search results, so the existing search parser reads them as-is.
+    pub async fn category(
+        &self,
+        slug: &str,
+        page: usize,
+    ) -> Result<Vec<CatalogItem>, FourKHdHubError> {
+        let path = if page > 1 {
+            format!("category/{slug}/page/{page}/")
+        } else {
+            format!("category/{slug}/")
+        };
+        let url = self
+            .base_url
+            .join(&path)
+            .map_err(|_| FourKHdHubError::InvalidUrl(path))?;
+        let html = self.fetch_text(url).await?;
+        parser::parse_search(&self.base_url, &html)
+    }
+
     pub async fn details(&self, id: &str) -> Result<MediaDetails, FourKHdHubError> {
         let url = self.provider_url(id)?;
         let html = self.fetch_text(url).await?;

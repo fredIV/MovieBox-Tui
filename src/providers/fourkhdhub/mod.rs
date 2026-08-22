@@ -8,6 +8,32 @@ pub use parser::{details_to_moviebox_json, releases_to_moviebox_json, search_to_
 use crate::providers::models::{ProviderKind, Release};
 use crate::providers::{Provider, ProviderCapabilities, ReleaseProvider};
 
+/// (display label, `/category/{slug}/` slug) pairs for 4KHDHub's own genre
+/// archive pages. The site has no catalog of categories to discover
+/// dynamically (unlike MovieBox's self-describing homepage shelves), so
+/// this list is fixed; a wrong or since-renamed slug just yields an empty
+/// page rather than an error.
+pub const GENRE_CATEGORIES: &[(&str, &str)] = &[
+    ("Action", "action"),
+    ("Adventure", "adventure"),
+    ("Animation", "animation"),
+    ("Comedy", "comedy"),
+    ("Crime", "crime"),
+    ("Documentary", "documentary"),
+    ("Drama", "drama"),
+    ("Family", "family"),
+    ("Fantasy", "fantasy"),
+    ("History", "history"),
+    ("Horror", "horror"),
+    ("Music", "music"),
+    ("Mystery", "mystery"),
+    ("Romance", "romance"),
+    ("Science Fiction", "science-fiction"),
+    ("Thriller", "thriller"),
+    ("War", "war"),
+    ("Western", "western"),
+];
+
 impl Provider for FourKHdHubClient {
     fn id(&self) -> ProviderKind {
         ProviderKind::FourKHdHub
@@ -19,7 +45,7 @@ impl Provider for FourKHdHubClient {
             supports_pagination: false,
             supports_series: true,
             supports_subtitles: true,
-            supports_homepage: false,
+            supports_homepage: true,
         }
     }
 

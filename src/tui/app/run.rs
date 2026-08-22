@@ -255,7 +255,10 @@ impl App {
             Action::FetchHomepageShelves
             | Action::HomepageShelvesReady(..)
             | Action::OpenTopMovie(..)
-            | Action::SelectHomepageCategory(..) => {
+            | Action::SelectHomepageCategory(..)
+            | Action::SelectFourKHdHubCategory(..)
+            | Action::FourKHdHubCategoryReady(..)
+            | Action::FourKHdHubCategoryFailed(..) => {
                 self.handle_shelves(action).await;
             }
 

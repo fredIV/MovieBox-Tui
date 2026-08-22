@@ -4,7 +4,10 @@ use crate::tui::{action::Action, state::Screen, state::SearchResult};
 
 const TOP_MOVIES_SHELF_TITLE: &str = "Top Movies";
 
-fn shelf_subject_to_search_result(item: &serde_json::Value) -> Option<SearchResult> {
+fn shelf_subject_to_search_result(
+    item: &serde_json::Value,
+    provider: ProviderKind,
+) -> Option<SearchResult> {
     let id = item.get("subjectId").and_then(|v| v.as_str())?.to_string();
     if id.is_empty() {
         return None;
@@ -39,7 +42,7 @@ fn shelf_subject_to_search_result(item: &serde_json::Value) -> Option<SearchResu
         cover_url,
         season: 0,
         episode: 1,
-        provider: ProviderKind::MovieBox,
+        provider,
     })
 }
 
@@ -60,7 +63,8 @@ fn extract_shelf_items(payload: &serde_json::Value, shelf_title: &str) -> Vec<Se
             continue;
         };
         for subject in subjects {
-            if let Some(result) = shelf_subject_to_search_result(subject)
+            if let Some(result) =
+                shelf_subject_to_search_result(subject, ProviderKind::MovieBox)
                 && seen_ids.insert(result.id.clone())
             {
                 results.push(result);
@@ -109,6 +113,15 @@ impl App {
             }
             Action::SelectHomepageCategory(title) => {
                 self.select_homepage_category(title);
+            }
+            Action::SelectFourKHdHubCategory(slug) => {
+                self.select_fourkhdhub_category(slug);
+            }
+            Action::FourKHdHubCategoryReady(request_id, payload) => {
+                self.apply_fourkhdhub_category(request_id, payload);
+            }
+            Action::FourKHdHubCategoryFailed(request_id, error) => {
+                self.fail_fourkhdhub_category(request_id, error);
             }
             _ => return None,
         }
@@ -207,6 +220,93 @@ impl App {
             self.prefetch_visible_posters();
         }
     }
+
+    /// Unlike MovieBox's categories (read instantly from a cache fetched at
+    /// startup), 4KHDHub's genre archive pages are scraped live per
+    /// selection, so this needs a real request/response round trip with
+    /// staleness protection against a newer selection landing first.
+    fn select_fourkhdhub_category(&mut self, slug: String) {
+        let label = crate::providers::fourkhdhub::GENRE_CATEGORIES
+            .iter()
+            .find(|(_, s)| *s == slug)
+            .map(|(label, _)| label.to_string())
+            .unwrap_or_else(|| slug.clone());
+
+        self.state.active_fourkhdhub_request = self.state.active_fourkhdhub_request.wrapping_add(1);
+        let request_id = self.state.active_fourkhdhub_request;
+
+        self.state.show_browse_popup = false;
+        self.state.browse_list_state.select(None);
+        self.state.active_screen = Screen::Home;
+        self.state.active_browse_preset = None;
+        self.state.active_addon_catalog = None;
+        self.state.active_homepage_category = Some(label);
+        self.state.is_homepage_mode = true;
+        self.state.is_loading = true;
+        self.state.search_query.clear();
+        self.state.search_error = None;
+        self.state.browse_metrics.clear();
+        self.state.search_results.clear();
+        self.state.search_list_state.select(None);
+
+        let service = self.service.clone();
+        let sender = self.action_sender.clone();
+        tokio::spawn(async move {
+            match service.fourkhdhub_category(&slug, 1).await {
+                Ok(payload) => {
+                    sender
+                        .send(Action::FourKHdHubCategoryReady(request_id, payload))
+                        .ok();
+                }
+                Err(error) => {
+                    sender
+                        .send(Action::FourKHdHubCategoryFailed(request_id, error))
+                        .ok();
+                }
+            }
+        });
+    }
+
+    fn apply_fourkhdhub_category(&mut self, request_id: u64, payload: serde_json::Value) {
+        if request_id != self.state.active_fourkhdhub_request {
+            return;
+        }
+        self.state.is_loading = false;
+
+        let subjects = payload
+            .get("results")
+            .and_then(|r| r.as_array())
+            .and_then(|results| results.first())
+            .and_then(|group| group.get("subjects"))
+            .and_then(|s| s.as_array())
+            .cloned()
+            .unwrap_or_default();
+
+        self.state.search_results = subjects
+            .iter()
+            .filter_map(|item| {
+                shelf_subject_to_search_result(item, ProviderKind::FourKHdHub)
+            })
+            .collect();
+        self.state.search_list_state.select(
+            if self.state.search_results.is_empty() {
+                None
+            } else {
+                Some(0)
+            },
+        );
+        if !self.state.search_results.is_empty() {
+            self.prefetch_visible_posters();
+        }
+    }
+
+    fn fail_fourkhdhub_category(&mut self, request_id: u64, error: String) {
+        if request_id != self.state.active_fourkhdhub_request {
+            return;
+        }
+        self.state.is_loading = false;
+        self.state.search_error = Some(error);
+    }
 }
 
 #[cfg(test)]
@@ -282,7 +382,7 @@ mod tests {
             "releaseDate": "2022-06-23",
             "cover": { "url": "https://example.com/cover.jpg" },
         });
-        let result = shelf_subject_to_search_result(&item).unwrap();
+        let result = shelf_subject_to_search_result(&item, ProviderKind::MovieBox).unwrap();
         assert_eq!(result.id, "42");
         assert_eq!(result.title, "The Bear");
         assert_eq!(result.stype, 2);
@@ -293,6 +393,6 @@ mod tests {
     #[test]
     fn test_shelf_subject_to_search_result_rejects_missing_id() {
         let item = serde_json::json!({ "title": "No ID" });
-        assert!(shelf_subject_to_search_result(&item).is_none());
+        assert!(shelf_subject_to_search_result(&item, ProviderKind::MovieBox).is_none());
     }
 }

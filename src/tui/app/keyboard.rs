@@ -98,11 +98,15 @@ impl App {
 
         if self.state.show_browse_popup {
             let is_addon = self.state.mode() == crate::tui::state::AppMode::Addon;
+            let is_fourkhdhub =
+                self.state.active_provider == crate::providers::models::ProviderKind::FourKHdHub;
             let total_count = if is_addon {
                 crate::providers::addons::models::curated_catalog_presets(
                     &self.state.installed_addons,
                 )
                 .len()
+            } else if is_fourkhdhub {
+                crate::providers::fourkhdhub::GENRE_CATEGORIES.len()
             } else {
                 crate::tui::state::BrowsePreset::ALL.len() + self.state.homepage_categories.len()
             };
@@ -135,6 +139,14 @@ impl App {
                         if let Some(target) = targets.get(index).cloned() {
                             self.action_sender
                                 .send(Action::SelectAddonCatalog(target))
+                                .ok();
+                        }
+                    } else if is_fourkhdhub {
+                        if let Some((_, slug)) =
+                            crate::providers::fourkhdhub::GENRE_CATEGORIES.get(index)
+                        {
+                            self.action_sender
+                                .send(Action::SelectFourKHdHubCategory(slug.to_string()))
                                 .ok();
                         }
                     } else if let Some(preset) =

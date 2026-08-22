@@ -212,7 +212,12 @@ impl App {
             )
         });
 
+        let vlc_status_credentials = (kind == crate::tui::state::PlayerKind::Vlc)
+            .then(crate::tui::player::generate_vlc_status_credentials)
+            .flatten();
+
         let sender = self.action_sender.clone();
+        let service = self.service.clone();
         let cell_size = self
             .state
             .image_picker
@@ -236,9 +241,7 @@ impl App {
                 crate::tui::state::PlayerKind::Vlc | crate::tui::state::PlayerKind::Iina
             ) && let Some(url) = subtitle
             {
-                let download_res = crate::service::MovieBoxService::new()
-                    .download_subtitle_file(&url, &headers)
-                    .await;
+                let download_res = service.download_subtitle_file(&url, &headers).await;
                 match download_res {
                     Ok(path) => {
                         local_subtitle = Some(path.to_string_lossy().into_owned());
@@ -260,6 +263,9 @@ impl App {
             let tracker_ref = tracker_opts
                 .as_ref()
                 .map(|(p, s, se, ep)| (p.as_str(), s.as_str(), *se, *ep));
+            let vlc_status_ref = vlc_status_credentials
+                .as_ref()
+                .map(|(port, password)| (*port, password.as_str()));
 
             let mut command: tokio::process::Command = crate::tui::player::command(
                 kind,
@@ -269,6 +275,7 @@ impl App {
                 window,
                 resume_seconds,
                 tracker_ref,
+                vlc_status_ref,
             )
             .into();
             command.stdin(std::process::Stdio::null());
@@ -297,6 +304,36 @@ impl App {
                             let _ = stderr.read_to_string(&mut error_output).await;
                         }
                         error_output
+                    });
+
+                    // Poll VLC's real playback position every few seconds
+                    // instead of guessing it from wall-clock elapsed time,
+                    // so pausing or seeking doesn't throw progress off. This
+                    // task is cheap (one small loopback request per tick)
+                    // and is aborted the moment playback ends below.
+                    let vlc_progress = std::sync::Arc::new(std::sync::Mutex::new(None::<(
+                        u64,
+                        u64,
+                        bool,
+                    )>));
+                    let vlc_poll_task = vlc_status_credentials.as_ref().map(|(port, password)| {
+                        let progress = vlc_progress.clone();
+                        let client = service.http_client().clone();
+                        let port = *port;
+                        let password = password.clone();
+                        tokio::spawn(async move {
+                            let mut interval = tokio::time::interval(std::time::Duration::from_secs(5));
+                            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                            loop {
+                                interval.tick().await;
+                                if let Some(reading) =
+                                    crate::tui::player::poll_vlc_status(&client, port, &password)
+                                        .await
+                                {
+                                    *progress.lock().unwrap() = Some(reading);
+                                }
+                            }
+                        })
                     });
 
                     // Wait for the child to exit on its own, unless a newer
@@ -328,6 +365,9 @@ impl App {
                         }
                     };
 
+                    if let Some(task) = vlc_poll_task {
+                        task.abort();
+                    }
                     let error_output = stderr_task.await.unwrap_or_default();
 
                     if let Ok(status) = wait_result {
@@ -348,19 +388,57 @@ impl App {
                             sender.send(Action::ReconcileHistory).ok();
 
                             if let Some(item) = history_item {
+                                // Prefer the player's real reported position
+                                // over a wall-clock guess: it's immune to
+                                // pausing and seeking, which throw the
+                                // elapsed-time estimate off. Falls back to
+                                // the estimate if no real reading is
+                                // available (e.g. VLC's status interface
+                                // never came up).
+                                let real_progress: Option<(u64, u64, bool)> = match kind {
+                                    crate::tui::state::PlayerKind::Mpv
+                                    | crate::tui::state::PlayerKind::Iina => tracker_opts
+                                        .as_ref()
+                                        .and_then(|(provider, subject_id, season, episode)| {
+                                            let path = crate::tui::player::tracker::state_file_path(
+                                                provider.as_str(),
+                                                subject_id.as_str(),
+                                                *season,
+                                                *episode,
+                                            )?;
+                                            let content = std::fs::read_to_string(&path).ok()?;
+                                            let state: crate::history::PendingPlaybackState =
+                                                serde_json::from_str(&content).ok()?;
+                                            let _ = std::fs::remove_file(&path);
+                                            Some((
+                                                state.progress_seconds,
+                                                state.duration_seconds.unwrap_or(0),
+                                                state.completed,
+                                            ))
+                                        }),
+                                    crate::tui::state::PlayerKind::Vlc => {
+                                        *vlc_progress.lock().unwrap()
+                                    }
+                                    crate::tui::state::PlayerKind::AndroidIntent => None,
+                                }
+                                .filter(|(_, duration, _)| *duration > 0);
+
                                 let elapsed = start_time.elapsed().as_secs();
-                                if elapsed >= 30 {
+                                let fallback_progress = (elapsed >= 30).then(|| {
                                     let duration = item.duration_seconds;
                                     let start_pos = resume_seconds.unwrap_or(0);
                                     let total_pos = start_pos.saturating_add(elapsed);
-                                    let progress = if let Some(d) = duration {
-                                        total_pos.min(d)
-                                    } else {
-                                        total_pos
-                                    };
+                                    let progress = duration.map_or(total_pos, |d| total_pos.min(d));
                                     let completed = duration.is_some_and(|d| {
                                         d > 0 && progress >= (d as f64 * 0.90) as u64
                                     });
+                                    (progress, duration.unwrap_or(0), completed)
+                                });
+
+                                if let Some((progress, duration, completed)) =
+                                    real_progress.or(fallback_progress)
+                                {
+                                    let duration = (duration > 0).then_some(duration);
                                     sender
                                         .send(Action::UpdateProgress {
                                             item,

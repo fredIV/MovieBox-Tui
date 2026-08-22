@@ -82,6 +82,7 @@ pub fn supports_headers(kind: PlayerKind, headers: &[(String, String)]) -> bool 
         })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn command(
     kind: PlayerKind,
     url: &str,
@@ -90,6 +91,7 @@ pub fn command(
     window: Option<(u32, u32)>,
     resume_seconds: Option<u64>,
     tracker: Option<(&str, &str, usize, usize)>,
+    vlc_status: Option<(u16, &str)>,
 ) -> Command {
     match kind {
         PlayerKind::Mpv => mpv_command(
@@ -102,9 +104,54 @@ pub fn command(
             tracker,
         ),
         PlayerKind::Iina => iina_command(url, subtitle, headers, window, resume_seconds, tracker),
-        PlayerKind::Vlc => vlc_command(url, subtitle, headers, window, resume_seconds),
+        PlayerKind::Vlc => vlc_command(url, subtitle, headers, window, resume_seconds, vlc_status),
         PlayerKind::AndroidIntent => android_intent_command(url),
     }
+}
+
+/// Picks a free loopback port and a random one-shot password for VLC's
+/// built-in HTTP status interface, so playback progress can be polled for
+/// real instead of guessed from wall-clock elapsed time. Binding and
+/// immediately dropping a listener is the standard way to ask the OS for an
+/// unused port; the tiny window before VLC binds it is an acceptable risk
+/// for a local, single-user dev tool.
+pub fn generate_vlc_status_credentials() -> Option<(u16, String)> {
+    use rand::RngExt;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").ok()?;
+    let port = listener.local_addr().ok()?.port();
+    drop(listener);
+
+    let mut rng = rand::rng();
+    let password = (0..24)
+        .map(|_| format!("{:x}", rng.random_range(0..16)))
+        .collect::<String>();
+    Some((port, password))
+}
+
+/// Polls VLC's HTTP status interface for the real playback position, immune
+/// to the pausing/seeking drift a wall-clock estimate suffers from. Returns
+/// `(progress_seconds, duration_seconds, completed)`, or `None` if the
+/// interface isn't reachable (e.g. it failed to bind), in which case callers
+/// should fall back to the wall-clock estimate.
+pub async fn poll_vlc_status(
+    client: &reqwest::Client,
+    port: u16,
+    password: &str,
+) -> Option<(u64, u64, bool)> {
+    let response = client
+        .get(format!("http://127.0.0.1:{port}/requests/status.json"))
+        .basic_auth("", Some(password))
+        .timeout(std::time::Duration::from_secs(3))
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?;
+    let payload: serde_json::Value = response.json().await.ok()?;
+    let progress = payload.get("time").and_then(|v| v.as_u64())?;
+    let duration = payload.get("length").and_then(|v| v.as_u64())?;
+    let completed = duration > 0 && progress >= (duration as f64 * 0.90) as u64;
+    Some((progress, duration, completed))
 }
 
 fn build_player_process_command(executable: &str) -> Command {
@@ -301,6 +348,7 @@ fn vlc_command(
     headers: &[(String, String)],
     window: Option<(u32, u32)>,
     resume_seconds: Option<u64>,
+    vlc_status: Option<(u16, &str)>,
 ) -> Command {
     let fallback = if cfg!(target_os = "windows") {
         "vlc.exe"
@@ -316,6 +364,19 @@ fn vlc_command(
             .arg(format!("--height={height}"));
     }
     command.arg("--play-and-exit");
+    // Force an independent instance: VLC's default "reuse an existing
+    // window" behavior on Windows means a spawned process can hand off to
+    // an already-open VLC and exit almost immediately, which would break
+    // both progress tracking below and our own launch/replace lifecycle.
+    command.arg("--no-one-instance");
+
+    if let Some((port, password)) = vlc_status {
+        command
+            .arg("--extraintf=http")
+            .arg("--http-host=127.0.0.1")
+            .arg(format!("--http-port={port}"))
+            .arg(format!("--http-password={password}"));
+    }
 
     if let Some(start) = resume_seconds {
         if start > 0 {

@@ -909,6 +909,15 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &mut AppState, theme: &Theme) 
             };
             let results_area = results_chunk;
             let selected_idx = state.search_list_state.selected();
+            // Only a unified (all-providers) search can mix providers in one
+            // list; every other list (a single provider's search, a
+            // homepage shelf, a category) is provider-uniform by
+            // construction, so this doubles as "was this a unified search"
+            // without needing a separate flag to keep in sync.
+            let mixed_providers = state
+                .search_results
+                .first()
+                .is_some_and(|first| state.search_results.iter().any(|r| r.provider != first.provider));
 
             let row_height = state.poster_rows.max(3) + 1;
             state.visible_items = (results_area.height as usize) / (row_height as usize);
@@ -1209,6 +1218,12 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &mut AppState, theme: &Theme) 
                     } else {
                         push_year!();
                         info_spans.push(ratatui::text::Span::styled(&type_tag, theme.text));
+                    }
+
+                    if mixed_providers {
+                        info_spans.push(ratatui::text::Span::styled(" • ", theme.text_dim));
+                        info_spans
+                            .push(ratatui::text::Span::styled(res.provider.to_string(), theme.text));
                     }
                 }
 

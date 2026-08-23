@@ -256,6 +256,10 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
         Span::styled("Toggle Auto-Retry On Source Failure", theme.text),
     ]));
     help_text.push(Line::from(vec![
+        Span::styled("    /toggle-unified-search", theme.header),
+        Span::styled("Toggle Searching All Providers At Once", theme.text),
+    ]));
+    help_text.push(Line::from(vec![
         Span::styled("    /stats         ", theme.header),
         Span::styled("Watch Stats Summary", theme.text),
     ]));

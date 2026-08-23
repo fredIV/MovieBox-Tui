@@ -220,8 +220,16 @@ impl App {
                 if query.trim().starts_with('/') {
                     return None;
                 }
-                let context = self.prepare_search_request(&query);
-                self.run_search_request(query.clone(), force_refresh, context);
+                if self.state.unified_search_enabled
+                    && !self.state.is_tv_mode
+                    && !self.state.is_addon_mode
+                {
+                    self.prepare_search_request(&query);
+                    self.run_unified_search_request(query.clone());
+                } else {
+                    let context = self.prepare_search_request(&query);
+                    self.run_search_request(query.clone(), force_refresh, context);
+                }
             }
 
             Action::FetchHomepage { tab_id, page } => {

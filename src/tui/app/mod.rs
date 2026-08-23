@@ -18,6 +18,7 @@ mod search;
 mod shelves;
 mod system;
 mod tv;
+mod unified_search;
 
 pub struct App {
     state: AppState,
@@ -42,6 +43,7 @@ impl App {
         state.auto_update = config.auto_update;
         state.autoplay_next_episode = config.autoplay_next_episode;
         state.auto_retry_failed_source = config.auto_retry_failed_source;
+        state.unified_search_enabled = config.unified_search_enabled;
         state.last_update_check = config.last_update_check;
         state.last_episode_check = config.last_episode_check;
         state.bdix_enabled = config.bdix_enabled;
@@ -150,6 +152,7 @@ impl App {
             auto_update: self.state.auto_update,
             autoplay_next_episode: self.state.autoplay_next_episode,
             auto_retry_failed_source: self.state.auto_retry_failed_source,
+            unified_search_enabled: self.state.unified_search_enabled,
             last_update_check: self.state.last_update_check,
             last_episode_check: self.state.last_episode_check,
             active_mode: active_mode.to_string(),

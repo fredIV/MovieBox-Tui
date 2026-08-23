@@ -15,6 +15,7 @@ pub enum SlashCommand {
     ToggleUpdate,
     ToggleAutoplay,
     ToggleSourceRetry,
+    ToggleUnifiedSearch,
     ClearCache,
     Github,
     Export,
@@ -45,6 +46,7 @@ pub enum ParsedCommand<'a> {
     ToggleUpdate,
     ToggleAutoplay,
     ToggleSourceRetry,
+    ToggleUnifiedSearch,
     ClearCache,
     Github,
     Export(&'a str),
@@ -61,7 +63,7 @@ pub enum ParsedCommand<'a> {
 }
 
 impl SlashCommand {
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 27] = [
         Self::Browse,
         Self::History,
         Self::Stats,
@@ -75,6 +77,7 @@ impl SlashCommand {
         Self::ToggleUpdate,
         Self::ToggleAutoplay,
         Self::ToggleSourceRetry,
+        Self::ToggleUnifiedSearch,
         Self::ClearCache,
         Self::Github,
         Self::Export,
@@ -105,6 +108,7 @@ impl SlashCommand {
             Self::ToggleUpdate => "/toggle-update",
             Self::ToggleAutoplay => "/toggle-autoplay",
             Self::ToggleSourceRetry => "/toggle-source-retry",
+            Self::ToggleUnifiedSearch => "/toggle-unified-search",
             Self::ClearCache => "/clear-cache",
             Self::Github => "/github",
             Self::Export => "/export",
@@ -152,6 +156,13 @@ impl SlashCommand {
                     "Disable auto-retry on source failure"
                 } else {
                     "Enable auto-retry on source failure"
+                }
+            }
+            Self::ToggleUnifiedSearch => {
+                if state.unified_search_enabled {
+                    "Disable searching all providers at once"
+                } else {
+                    "Enable searching all providers at once"
                 }
             }
             Self::ClearCache => "Clear cached data",
@@ -215,6 +226,7 @@ impl SlashCommand {
             | Self::ToggleUpdate
             | Self::ToggleAutoplay
             | Self::ToggleSourceRetry
+            | Self::ToggleUnifiedSearch
             | Self::ClearCache
             | Self::Github
             | Self::Export
@@ -294,6 +306,7 @@ impl SlashCommand {
             "/toggle-update" => Some(ParsedCommand::ToggleUpdate),
             "/toggle-autoplay" => Some(ParsedCommand::ToggleAutoplay),
             "/toggle-source-retry" => Some(ParsedCommand::ToggleSourceRetry),
+            "/toggle-unified-search" => Some(ParsedCommand::ToggleUnifiedSearch),
             "/clear-cache" => Some(ParsedCommand::ClearCache),
             "/github" => Some(ParsedCommand::Github),
             "/export" => Some(ParsedCommand::Export(arg)),

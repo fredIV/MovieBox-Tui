@@ -21,6 +21,7 @@ pub struct Config {
     pub autoplay_next_episode: bool,
     pub last_episode_check: u64,
     pub auto_retry_failed_source: bool,
+    pub unified_search_enabled: bool,
 }
 
 impl Default for Config {
@@ -40,6 +41,7 @@ impl Default for Config {
             autoplay_next_episode: true,
             last_episode_check: 0,
             auto_retry_failed_source: true,
+            unified_search_enabled: false,
         }
     }
 }
@@ -194,5 +196,6 @@ mod tests {
         assert!(parsed.autoplay_next_episode);
         assert_eq!(parsed.last_episode_check, 0);
         assert!(parsed.auto_retry_failed_source);
+        assert!(!parsed.unified_search_enabled);
     }
 }

@@ -174,4 +174,5 @@ pub enum Action {
     ShowSimilarTitles,
     SimilarTitlesReady(u64, Vec<crate::tmdb::TmdbMatch>),
     SimilarTitlesFailed(u64, String),
+    UnifiedSearchReady(u64, Vec<crate::tui::state::SearchResult>),
 }

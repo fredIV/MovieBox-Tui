@@ -194,6 +194,8 @@ pub struct AppState {
     pub pending_autoplay_resource_index: Option<usize>,
     pub last_episode_check: u64,
     pub auto_retry_failed_source: bool,
+    pub unified_search_enabled: bool,
+    pub active_unified_search_request: u64,
     /// Snapshot taken unconditionally in `launch_player`: (subject_id,
     /// season, episode, resource_index, playback_generation). Lets
     /// `PlayerCrashed` offer the next resource in `selected_resources`
@@ -372,6 +374,8 @@ impl Default for AppState {
             pending_autoplay_resource_index: None,
             last_episode_check: 0,
             auto_retry_failed_source: true,
+            unified_search_enabled: false,
+            active_unified_search_request: 0,
             last_playback_attempt: None,
             last_download_attempt: None,
             similar_titles_popup: false,

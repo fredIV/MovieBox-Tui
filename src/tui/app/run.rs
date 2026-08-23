@@ -273,6 +273,10 @@ impl App {
                 self.handle_shelves(action).await;
             }
 
+            Action::UnifiedSearchReady(..) => {
+                self.handle_unified_search(action).await;
+            }
+
             Action::DownloadStream(..)
             | Action::StartDownload(..)
             | Action::PromptDownloadEpisode

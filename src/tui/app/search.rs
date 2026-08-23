@@ -215,6 +215,22 @@ impl App {
                 );
                 Some(true)
             }
+            crate::tui::commands::ParsedCommand::ToggleUnifiedSearch => {
+                self.state.unified_search_enabled = !self.state.unified_search_enabled;
+                self.persist_config();
+                self.state.search_query.clear();
+                self.state.input_mode = InputMode::Normal;
+                self.state.notify(
+                    NotificationKind::Info,
+                    "Search All Providers",
+                    if self.state.unified_search_enabled {
+                        "Enabled"
+                    } else {
+                        "Disabled"
+                    },
+                );
+                Some(true)
+            }
             crate::tui::commands::ParsedCommand::Theme => {
                 self.state.search_query.clear();
                 self.state.input_mode = InputMode::Normal;

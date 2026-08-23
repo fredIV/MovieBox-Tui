@@ -12,6 +12,7 @@ pub enum SlashCommand {
     Update,
     ToggleUpdate,
     ToggleAutoplay,
+    ToggleSourceRetry,
     ClearCache,
     Github,
     Export,
@@ -38,6 +39,7 @@ pub enum ParsedCommand<'a> {
     Update,
     ToggleUpdate,
     ToggleAutoplay,
+    ToggleSourceRetry,
     ClearCache,
     Github,
     Export(&'a str),
@@ -53,7 +55,7 @@ pub enum ParsedCommand<'a> {
 }
 
 impl SlashCommand {
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::Browse,
         Self::History,
         Self::Favorites,
@@ -64,6 +66,7 @@ impl SlashCommand {
         Self::Update,
         Self::ToggleUpdate,
         Self::ToggleAutoplay,
+        Self::ToggleSourceRetry,
         Self::ClearCache,
         Self::Github,
         Self::Export,
@@ -90,6 +93,7 @@ impl SlashCommand {
             Self::Update => "/update",
             Self::ToggleUpdate => "/toggle-update",
             Self::ToggleAutoplay => "/toggle-autoplay",
+            Self::ToggleSourceRetry => "/toggle-source-retry",
             Self::ClearCache => "/clear-cache",
             Self::Github => "/github",
             Self::Export => "/export",
@@ -127,6 +131,13 @@ impl SlashCommand {
                     "Disable autoplaying the next episode"
                 } else {
                     "Enable autoplaying the next episode"
+                }
+            }
+            Self::ToggleSourceRetry => {
+                if state.auto_retry_failed_source {
+                    "Disable auto-retry on source failure"
+                } else {
+                    "Enable auto-retry on source failure"
                 }
             }
             Self::ClearCache => "Clear cached data",
@@ -183,6 +194,7 @@ impl SlashCommand {
             | Self::Update
             | Self::ToggleUpdate
             | Self::ToggleAutoplay
+            | Self::ToggleSourceRetry
             | Self::ClearCache
             | Self::Github
             | Self::Export
@@ -258,6 +270,7 @@ impl SlashCommand {
             "/update" => Some(ParsedCommand::Update),
             "/toggle-update" => Some(ParsedCommand::ToggleUpdate),
             "/toggle-autoplay" => Some(ParsedCommand::ToggleAutoplay),
+            "/toggle-source-retry" => Some(ParsedCommand::ToggleSourceRetry),
             "/clear-cache" => Some(ParsedCommand::ClearCache),
             "/github" => Some(ParsedCommand::Github),
             "/export" => Some(ParsedCommand::Export(arg)),

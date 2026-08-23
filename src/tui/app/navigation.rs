@@ -1070,3 +1070,52 @@ impl App {
         None
     }
 }
+
+/// `current_index` is the resource-list index that just failed (player
+/// crash within the startup window, or a download that exhausted its own
+/// same-URL retries). Returns the next index to try, or `None` if the
+/// feature is off, the caller's snapshot no longer matches what's on screen
+/// (a stale attempt from a title the user has since navigated away from),
+/// or there's nothing left in the list.
+pub(super) fn should_retry_next_resource(
+    enabled: bool,
+    current_index: usize,
+    total_resources: usize,
+    matches_current_context: bool,
+) -> Option<usize> {
+    if !enabled || !matches_current_context {
+        return None;
+    }
+    let next_index = current_index + 1;
+    (next_index < total_resources).then_some(next_index)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_should_retry_next_resource_disabled_toggle() {
+        assert_eq!(should_retry_next_resource(false, 0, 3, true), None);
+    }
+
+    #[test]
+    fn test_should_retry_next_resource_last_resource_already_tried() {
+        assert_eq!(should_retry_next_resource(true, 2, 3, true), None);
+    }
+
+    #[test]
+    fn test_should_retry_next_resource_stale_context() {
+        assert_eq!(should_retry_next_resource(true, 0, 3, false), None);
+    }
+
+    #[test]
+    fn test_should_retry_next_resource_happy_path() {
+        assert_eq!(should_retry_next_resource(true, 0, 3, true), Some(1));
+    }
+
+    #[test]
+    fn test_should_retry_next_resource_no_resources_left() {
+        assert_eq!(should_retry_next_resource(true, 0, 0, true), None);
+    }
+}

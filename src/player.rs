@@ -369,6 +369,12 @@ fn vlc_command(
     // an already-open VLC and exit almost immediately, which would break
     // both progress tracking below and our own launch/replace lifecycle.
     command.arg("--no-one-instance");
+    // VLC's default network-caching (1000ms) leaves little headroom before
+    // a stalled/slow range-request response causes a hard stop on a network
+    // stream (observed as VLC closing while scrubbing). A few seconds of
+    // buffer costs nothing for local playback and gives remote sources more
+    // room to recover from a slow reconnect.
+    command.arg("--network-caching=3000");
 
     if let Some((port, password)) = vlc_status {
         command
@@ -728,5 +734,13 @@ mod tests {
             PathBuf::from("/home/user/.local/share/moviebox-tui/playback/moviebox_123_1_1.json");
         let opts = format_mpv_script_opts("moviebox", "123", 1, 1, &unix_path);
         assert!(opts.contains("moviebox-state_file=/home/user/.local/share/moviebox-tui/playback/moviebox_123_1_1.json"));
+    }
+
+    #[test]
+    fn test_vlc_command_sets_higher_network_caching() {
+        let command: std::process::Command =
+            vlc_command("http://example.com/x.mp4", None, &[], None, None, None);
+        let args: Vec<_> = command.get_args().collect();
+        assert!(args.iter().any(|a| *a == "--network-caching=3000"));
     }
 }

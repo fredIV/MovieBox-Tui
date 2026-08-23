@@ -298,6 +298,17 @@ impl App {
                     return None;
                 }
                 self.state.is_resolving_playback = true;
+
+                // Snapshot every dispatch, including a retry's own re-fire —
+                // that way a further failure chains to the next resource.
+                self.state.last_download_attempt = Some((
+                    self.state.active_subject_id.clone().unwrap_or_default(),
+                    self.state.selected_season,
+                    self.state.selected_episode,
+                    self.state.resource_list_state.selected().unwrap_or(0),
+                    subtitle_url.clone(),
+                ));
+
                 if self.current_subject_provider() == ProviderKind::FourKHdHub
                     || self.current_subject_provider() == ProviderKind::Addons
                     || self.current_subject_provider().is_bdix()
@@ -528,6 +539,49 @@ impl App {
             Action::DownloadFailed(error) => {
                 self.state.download_progress = None;
                 self.state.download_status = None;
+
+                if let Some((subject_id, season, episode, resource_index, subtitle_url)) =
+                    self.state.last_download_attempt.clone()
+                {
+                    let matches_current_context = self.state.active_subject_id.as_deref()
+                        == Some(subject_id.as_str())
+                        && self.state.selected_season == season
+                        && self.state.selected_episode == episode;
+                    let total_resources = self
+                        .state
+                        .selected_resources
+                        .as_ref()
+                        .and_then(|r| r.get("list"))
+                        .and_then(|l| l.as_array())
+                        .map(Vec::len)
+                        .unwrap_or(0);
+
+                    if let Some(next_index) = super::navigation::should_retry_next_resource(
+                        self.state.auto_retry_failed_source,
+                        resource_index,
+                        total_resources,
+                        matches_current_context,
+                    ) {
+                        self.state.resource_list_state.select(Some(next_index));
+                        self.state.notify(
+                            NotificationKind::Warning,
+                            "Source failed",
+                            format!(
+                                "Source {}/{} failed — trying source {}/{}...",
+                                resource_index + 1,
+                                total_resources,
+                                next_index + 1,
+                                total_resources
+                            ),
+                        );
+                        self.action_sender
+                            .send(Action::DownloadStream(subtitle_url))
+                            .ok();
+                        return None;
+                    }
+                }
+                self.state.last_download_attempt = None;
+
                 if self.state.download_queue_total > 0 {
                     let total = self.state.download_queue_total;
                     let remaining = self.state.download_queue.len();

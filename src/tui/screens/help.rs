@@ -228,6 +228,10 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
         Span::styled("Toggle Autoplay Next Episode", theme.text),
     ]));
     help_text.push(Line::from(vec![
+        Span::styled("    /toggle-source-retry", theme.header),
+        Span::styled("Toggle Auto-Retry On Source Failure", theme.text),
+    ]));
+    help_text.push(Line::from(vec![
         Span::styled("    /export        ", theme.header),
         Span::styled("Back Up Favorites & History", theme.text),
     ]));

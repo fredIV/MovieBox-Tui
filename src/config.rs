@@ -20,6 +20,7 @@ pub struct Config {
     pub download_dir: Option<String>,
     pub autoplay_next_episode: bool,
     pub last_episode_check: u64,
+    pub auto_retry_failed_source: bool,
 }
 
 impl Default for Config {
@@ -38,6 +39,7 @@ impl Default for Config {
             download_dir: None,
             autoplay_next_episode: true,
             last_episode_check: 0,
+            auto_retry_failed_source: true,
         }
     }
 }
@@ -187,5 +189,6 @@ mod tests {
         assert!(parsed.tv_enabled);
         assert!(parsed.autoplay_next_episode);
         assert_eq!(parsed.last_episode_check, 0);
+        assert!(parsed.auto_retry_failed_source);
     }
 }

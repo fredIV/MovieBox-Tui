@@ -195,6 +195,22 @@ impl App {
                 );
                 Some(true)
             }
+            crate::tui::commands::ParsedCommand::ToggleSourceRetry => {
+                self.state.auto_retry_failed_source = !self.state.auto_retry_failed_source;
+                self.persist_config();
+                self.state.search_query.clear();
+                self.state.input_mode = InputMode::Normal;
+                self.state.notify(
+                    NotificationKind::Info,
+                    "Auto-Retry Failed Source",
+                    if self.state.auto_retry_failed_source {
+                        "Enabled"
+                    } else {
+                        "Disabled"
+                    },
+                );
+                Some(true)
+            }
             crate::tui::commands::ParsedCommand::Theme => {
                 self.state.search_query.clear();
                 self.state.input_mode = InputMode::Normal;

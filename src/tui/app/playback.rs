@@ -185,6 +185,18 @@ impl App {
         let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
         self.state.playback_stop = Some(stop_tx);
 
+        // Snapshot unconditionally (unlike `autoplay_target` below, which is
+        // gated on autoplay being on) so `PlayerCrashed` can offer the next
+        // resource in the Streams list on an early failure regardless of
+        // autoplay settings.
+        self.state.last_playback_attempt = Some((
+            self.state.active_subject_id.clone().unwrap_or_default(),
+            self.state.selected_season,
+            self.state.selected_episode,
+            self.state.resource_list_state.selected().unwrap_or(0),
+            generation,
+        ));
+
         let history_item = self.build_watch_history_item();
         let resume_seconds = if let Some(item) = &history_item {
             self.state
@@ -906,6 +918,56 @@ impl App {
                 }
                 self.state.is_playing = false;
                 self.state.is_resolving_playback = false;
+
+                if let Some((subject_id, season, episode, resource_index, attempt_gen)) =
+                    self.state.last_playback_attempt.clone()
+                {
+                    let matches_current_context = attempt_gen == generation
+                        && self.state.active_screen == Screen::Details
+                        && self.state.active_subject_id.as_deref() == Some(subject_id.as_str())
+                        && self.state.selected_season == season
+                        && self.state.selected_episode == episode;
+                    let total_resources = self
+                        .state
+                        .selected_resources
+                        .as_ref()
+                        .and_then(|r| r.get("list"))
+                        .and_then(|l| l.as_array())
+                        .map(Vec::len)
+                        .unwrap_or(0);
+
+                    if let Some(next_index) = super::navigation::should_retry_next_resource(
+                        self.state.auto_retry_failed_source,
+                        resource_index,
+                        total_resources,
+                        matches_current_context,
+                    ) {
+                        self.state.last_playback_attempt = None;
+                        self.state.resource_list_state.select(Some(next_index));
+                        self.state.set_status(
+                            format!(
+                                "Source {}/{} failed to start — trying source {}/{}...",
+                                resource_index + 1,
+                                total_resources,
+                                next_index + 1,
+                                total_resources
+                            ),
+                            200,
+                        );
+                        self.state.notify(
+                            NotificationKind::Warning,
+                            "Source failed",
+                            format!(
+                                "Trying the next source ({}/{}).",
+                                next_index + 1,
+                                total_resources
+                            ),
+                        );
+                        self.action_sender.send(Action::PlayStream(false)).ok();
+                        return None;
+                    }
+                }
+
                 let code_str = code
                     .map(|c| c.to_string())
                     .unwrap_or_else(|| "unknown".into());

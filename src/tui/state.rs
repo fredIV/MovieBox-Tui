@@ -191,6 +191,17 @@ pub struct AppState {
     pub autoplay_next_episode: bool,
     pub pending_autoplay_resource_index: Option<usize>,
     pub last_episode_check: u64,
+    pub auto_retry_failed_source: bool,
+    /// Snapshot taken unconditionally in `launch_player`: (subject_id,
+    /// season, episode, resource_index, playback_generation). Lets
+    /// `PlayerCrashed` offer the next resource in `selected_resources`
+    /// without re-fetching, and lets it verify the crash still belongs to
+    /// the attempt the user is currently looking at.
+    pub last_playback_attempt: Option<(String, usize, usize, usize, u64)>,
+    /// Snapshot taken when `Action::DownloadStream` starts resolving a
+    /// link: (subject_id, season, episode, resource_index, subtitle_url).
+    /// Consumed the same way by `Action::DownloadFailed`.
+    pub last_download_attempt: Option<(String, usize, usize, usize, Option<String>)>,
     pub episode_watch: crate::episode_watch::EpisodeWatchState,
     pub new_episode_alerts: std::collections::HashMap<String, u64>,
 
@@ -351,6 +362,9 @@ impl Default for AppState {
             autoplay_next_episode: true,
             pending_autoplay_resource_index: None,
             last_episode_check: 0,
+            auto_retry_failed_source: true,
+            last_playback_attempt: None,
+            last_download_attempt: None,
             episode_watch: crate::episode_watch::EpisodeWatchState::new(),
             new_episode_alerts: std::collections::HashMap::new(),
 
@@ -464,6 +478,8 @@ impl AppState {
         self.is_fetching_streams = false;
         self.pending_episode_fetch = None;
         self.pending_autoplay_resource_index = None;
+        self.last_playback_attempt = None;
+        self.last_download_attempt = None;
         self.stream_error = None;
         self.available_seasons.clear();
         self.available_episode_numbers.clear();

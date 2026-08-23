@@ -246,6 +246,30 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
         ]));
     }
     help_text.push(Line::from(vec![
+        Span::styled("    /enable-streaming", theme.header),
+        Span::styled("Enable Streaming Mode Navigation", theme.text),
+    ]));
+    help_text.push(Line::from(vec![
+        Span::styled("    /disable-streaming", theme.header),
+        Span::styled("Disable Streaming Mode Navigation", theme.text),
+    ]));
+    help_text.push(Line::from(vec![
+        Span::styled("    /enable-tv     ", theme.header),
+        Span::styled("Enable TV Mode Navigation", theme.text),
+    ]));
+    help_text.push(Line::from(vec![
+        Span::styled("    /disable-tv    ", theme.header),
+        Span::styled("Disable TV Mode Navigation", theme.text),
+    ]));
+    help_text.push(Line::from(vec![
+        Span::styled("    /enable-addons ", theme.header),
+        Span::styled("Enable Addon Mode Navigation", theme.text),
+    ]));
+    help_text.push(Line::from(vec![
+        Span::styled("    /disable-addons", theme.header),
+        Span::styled("Disable Addon Mode Navigation", theme.text),
+    ]));
+    help_text.push(Line::from(vec![
         Span::styled("    /github        ", theme.header),
         Span::styled("Open GitHub Repository", theme.text),
     ]));

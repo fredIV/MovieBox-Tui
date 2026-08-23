@@ -488,8 +488,7 @@ impl App {
             .filter(|item| item.is_in_progress())
             .count();
         let overflow = total_in_progress.saturating_sub(row_count as usize);
-        let overflow_row = u16::from(overflow > 0);
-        (1 + row_count + overflow_row).min(area.height)
+        landing_card_content_height(row_count, overflow > 0, area)
     }
 
     /// Mirrors the layout math in
@@ -509,52 +508,40 @@ impl App {
             .filter(|item| item.is_in_progress())
             .count();
         let overflow = total_in_progress.saturating_sub(row_count as usize);
-        let overflow_row = u16::from(overflow > 0);
-        let card_width = area.width.clamp(20, 56);
-        let content_height = (1 + row_count + overflow_row).min(area.height);
-        let card = Rect {
-            x: area.x + area.width.saturating_sub(card_width) / 2,
-            y: area.y,
-            width: card_width,
-            height: content_height,
-        };
-        if !card.contains(ratatui::layout::Position::new(col, row)) {
-            return false;
-        }
 
-        let rel_row = row - card.y;
-        if rel_row == 0 {
-            // Header row; no action.
-        } else if rel_row <= row_count {
-            let idx = (rel_row - 1) as usize;
-            let prev_selected = if self.state.continue_watching_focus {
-                self.state.continue_watching_landing_state.selected()
-            } else {
-                None
-            };
-            self.state.favorites_focus = false;
-            self.state.top_movies_focus = false;
-            self.state.continue_watching_focus = true;
-            self.state.continue_watching_landing_state.select(Some(idx));
-            if prev_selected == Some(idx) {
+        match classify_landing_card_click(col, row, area, row_count, overflow > 0) {
+            None => return false,
+            Some(LandingCardHit::Header) => {}
+            Some(LandingCardHit::Item(idx)) => {
+                let prev_selected = if self.state.continue_watching_focus {
+                    self.state.continue_watching_landing_state.selected()
+                } else {
+                    None
+                };
+                self.state.favorites_focus = false;
+                self.state.top_movies_focus = false;
+                self.state.continue_watching_focus = true;
+                self.state.continue_watching_landing_state.select(Some(idx));
+                if prev_selected == Some(idx) {
+                    self.action_sender
+                        .send(Action::OpenContinueWatching(idx))
+                        .ok();
+                }
+            }
+            Some(LandingCardHit::Overflow) => {
                 self.action_sender
-                    .send(Action::OpenContinueWatching(idx))
+                    .send(Action::Search {
+                        query: "/history".to_string(),
+                        force_refresh: false,
+                    })
                     .ok();
             }
-        } else if overflow > 0 && rel_row == row_count + 1 {
-            self.action_sender
-                .send(Action::Search {
-                    query: "/history".to_string(),
-                    force_refresh: false,
-                })
-                .ok();
         }
         true
     }
 
     /// Mirrors the layout math in `screens::home::render_favorites_landing`
-    /// so hitboxes stay in sync with what's drawn. Returns `true` if the
-    /// click landed inside the favorites card (handled either way).
+    /// so the Top Movies card below it gets stacked at the right `y`.
     fn favorites_landing_height(&self, area: Rect) -> u16 {
         let row_count = self.state.favorites_landing_items().len() as u16;
         if row_count == 0 || area.height < 2 || area.width < 20 {
@@ -566,8 +553,7 @@ impl App {
             .items
             .len()
             .saturating_sub(row_count as usize);
-        let overflow_row = u16::from(overflow > 0);
-        (1 + row_count + overflow_row).min(area.height)
+        landing_card_content_height(row_count, overflow > 0, area)
     }
 
     fn handle_favorites_landing_click(&mut self, col: u16, row: u16, area: Rect) -> bool {
@@ -581,38 +567,27 @@ impl App {
             .items
             .len()
             .saturating_sub(row_count as usize);
-        let overflow_row = u16::from(overflow > 0);
-        let card_width = area.width.clamp(20, 56);
-        let content_height = (1 + row_count + overflow_row).min(area.height);
-        let card = Rect {
-            x: area.x + area.width.saturating_sub(card_width) / 2,
-            y: area.y,
-            width: card_width,
-            height: content_height,
-        };
-        if !card.contains(ratatui::layout::Position::new(col, row)) {
-            return false;
-        }
 
-        let rel_row = row - card.y;
-        if rel_row == 0 {
-            // Header row; no action.
-        } else if rel_row <= row_count {
-            let idx = (rel_row - 1) as usize;
-            let prev_selected = if self.state.favorites_focus {
-                self.state.favorites_landing_state.selected()
-            } else {
-                None
-            };
-            self.state.continue_watching_focus = false;
-            self.state.top_movies_focus = false;
-            self.state.favorites_focus = true;
-            self.state.favorites_landing_state.select(Some(idx));
-            if prev_selected == Some(idx) {
-                self.action_sender.send(Action::OpenFavorite(idx)).ok();
+        match classify_landing_card_click(col, row, area, row_count, overflow > 0) {
+            None => return false,
+            Some(LandingCardHit::Header) => {}
+            Some(LandingCardHit::Item(idx)) => {
+                let prev_selected = if self.state.favorites_focus {
+                    self.state.favorites_landing_state.selected()
+                } else {
+                    None
+                };
+                self.state.continue_watching_focus = false;
+                self.state.top_movies_focus = false;
+                self.state.favorites_focus = true;
+                self.state.favorites_landing_state.select(Some(idx));
+                if prev_selected == Some(idx) {
+                    self.action_sender.send(Action::OpenFavorite(idx)).ok();
+                }
             }
-        } else if overflow > 0 && rel_row == row_count + 1 {
-            self.action_sender.send(Action::ShowFavorites).ok();
+            Some(LandingCardHit::Overflow) => {
+                self.action_sender.send(Action::ShowFavorites).ok();
+            }
         }
         true
     }
@@ -630,40 +605,29 @@ impl App {
             .top_movies
             .len()
             .saturating_sub(row_count as usize);
-        let overflow_row = u16::from(overflow > 0);
-        let card_width = area.width.clamp(20, 56);
-        let content_height = (1 + row_count + overflow_row).min(area.height);
-        let card = Rect {
-            x: area.x + area.width.saturating_sub(card_width) / 2,
-            y: area.y,
-            width: card_width,
-            height: content_height,
-        };
-        if !card.contains(ratatui::layout::Position::new(col, row)) {
-            return false;
-        }
 
-        let rel_row = row - card.y;
-        if rel_row == 0 {
-            // Header row; no action.
-        } else if rel_row <= row_count {
-            let idx = (rel_row - 1) as usize;
-            let prev_selected = if self.state.top_movies_focus {
-                self.state.top_movies_landing_state.selected()
-            } else {
-                None
-            };
-            self.state.favorites_focus = false;
-            self.state.continue_watching_focus = false;
-            self.state.top_movies_focus = true;
-            self.state.top_movies_landing_state.select(Some(idx));
-            if prev_selected == Some(idx) {
-                self.action_sender.send(Action::OpenTopMovie(idx)).ok();
+        match classify_landing_card_click(col, row, area, row_count, overflow > 0) {
+            None => return false,
+            Some(LandingCardHit::Header) => {}
+            Some(LandingCardHit::Item(idx)) => {
+                let prev_selected = if self.state.top_movies_focus {
+                    self.state.top_movies_landing_state.selected()
+                } else {
+                    None
+                };
+                self.state.favorites_focus = false;
+                self.state.continue_watching_focus = false;
+                self.state.top_movies_focus = true;
+                self.state.top_movies_landing_state.select(Some(idx));
+                if prev_selected == Some(idx) {
+                    self.action_sender.send(Action::OpenTopMovie(idx)).ok();
+                }
             }
-        } else if overflow > 0 && rel_row == row_count + 1 {
-            self.action_sender
-                .send(Action::SelectHomepageCategory("Top Movies".to_string()))
-                .ok();
+            Some(LandingCardHit::Overflow) => {
+                self.action_sender
+                    .send(Action::SelectHomepageCategory("Top Movies".to_string()))
+                    .ok();
+            }
         }
         true
     }
@@ -1112,6 +1076,58 @@ fn centered_width_rect(area: Rect, width: u16) -> Rect {
     }
 }
 
+/// Which part of a stacked landing card (Favorites/Continue Watching/Top
+/// Movies all share this layout: a 1-row header, `row_count` item rows, and
+/// an optional trailing overflow row) a click landed on.
+enum LandingCardHit {
+    Header,
+    Item(usize),
+    Overflow,
+}
+
+/// The height a landing card occupies: header row + item rows + an overflow
+/// row if there's more content than fits. Shared by the three landing
+/// cards' own height/click-hitbox math so their layout can't quietly drift
+/// apart from each other.
+fn landing_card_content_height(row_count: u16, has_overflow: bool, area: Rect) -> u16 {
+    let overflow_row = u16::from(has_overflow);
+    (1 + row_count + overflow_row).min(area.height)
+}
+
+/// Classifies a click within a stacked landing card, using the same
+/// `card_width.clamp(20, 56)` centering the three landing-card renderers
+/// use. Returns `None` if the click landed outside the card entirely.
+fn classify_landing_card_click(
+    col: u16,
+    row: u16,
+    area: Rect,
+    row_count: u16,
+    has_overflow: bool,
+) -> Option<LandingCardHit> {
+    let card_width = area.width.clamp(20, 56);
+    let content_height = landing_card_content_height(row_count, has_overflow, area);
+    let card = Rect {
+        x: area.x + area.width.saturating_sub(card_width) / 2,
+        y: area.y,
+        width: card_width,
+        height: content_height,
+    };
+    if !card.contains(ratatui::layout::Position::new(col, row)) {
+        return None;
+    }
+
+    let rel_row = row - card.y;
+    if rel_row == 0 {
+        Some(LandingCardHit::Header)
+    } else if rel_row <= row_count {
+        Some(LandingCardHit::Item((rel_row - 1) as usize))
+    } else if has_overflow && rel_row == row_count + 1 {
+        Some(LandingCardHit::Overflow)
+    } else {
+        None
+    }
+}
+
 fn hit_test_centered_picker(
     area: Rect,
     col: u16,
@@ -1132,5 +1148,74 @@ fn hit_test_centered_picker(
         }
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn card_area() -> Rect {
+        Rect {
+            x: 0,
+            y: 5,
+            width: 60,
+            height: 20,
+        }
+    }
+
+    #[test]
+    fn test_classify_landing_card_click_header_row() {
+        let area = card_area();
+        // card_width = 56 (clamped), centered in a 60-wide area -> x offset 2.
+        let hit = classify_landing_card_click(2, area.y, area, 3, false);
+        assert!(matches!(hit, Some(LandingCardHit::Header)));
+    }
+
+    #[test]
+    fn test_classify_landing_card_click_item_rows() {
+        let area = card_area();
+        let hit = classify_landing_card_click(2, area.y + 1, area, 3, false);
+        assert!(matches!(hit, Some(LandingCardHit::Item(0))));
+
+        let hit = classify_landing_card_click(2, area.y + 3, area, 3, false);
+        assert!(matches!(hit, Some(LandingCardHit::Item(2))));
+    }
+
+    #[test]
+    fn test_classify_landing_card_click_overflow_row() {
+        let area = card_area();
+        // 3 items + overflow row: overflow sits at rel_row == row_count + 1.
+        let hit = classify_landing_card_click(2, area.y + 4, area, 3, true);
+        assert!(matches!(hit, Some(LandingCardHit::Overflow)));
+    }
+
+    #[test]
+    fn test_classify_landing_card_click_no_overflow_row_when_not_present() {
+        let area = card_area();
+        // Without an overflow row, content_height caps at 1 + row_count, so
+        // the row right after the last item falls outside the card.
+        let hit = classify_landing_card_click(2, area.y + 4, area, 3, false);
+        assert!(hit.is_none());
+    }
+
+    #[test]
+    fn test_classify_landing_card_click_outside_card_bounds() {
+        let area = card_area();
+        let hit = classify_landing_card_click(area.x, area.y, area, 3, false);
+        assert!(hit.is_none(), "x=0 is left of the centered/clamped card");
+    }
+
+    #[test]
+    fn test_landing_card_content_height_caps_at_area_height() {
+        let small_area = Rect {
+            x: 0,
+            y: 0,
+            width: 60,
+            height: 2,
+        };
+        assert_eq!(landing_card_content_height(10, true, small_area), 2);
+        assert_eq!(landing_card_content_height(3, true, card_area()), 5);
+        assert_eq!(landing_card_content_height(3, false, card_area()), 4);
     }
 }

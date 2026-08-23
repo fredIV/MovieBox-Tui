@@ -3,7 +3,10 @@ use crate::models::SearchResult;
 use crate::providers::models::{PlaybackSource, ProviderKind, Release, SourceMirror};
 use std::collections::BTreeMap;
 
-pub fn meta_to_search_result(item: &MetaItem) -> SearchResult {
+/// (is_series, release year, title) derived from a catalog item's loosely
+/// laid-out fields, shared by both `meta_to_search_result` and
+/// `metas_to_moviebox_search_json` since they classify items the same way.
+fn classify_meta_item(item: &MetaItem) -> (bool, String, String) {
     let is_series = item.r#type.eq_ignore_ascii_case("series")
         || item.r#type.eq_ignore_ascii_case("tv")
         || item.r#type.eq_ignore_ascii_case("anime");
@@ -14,13 +17,16 @@ pub fn meta_to_search_result(item: &MetaItem) -> SearchResult {
         .or(item.released.as_deref())
         .map(crate::tui::text::extract_4digit_year)
         .unwrap_or_default();
-
     let title = if !item.name.trim().is_empty() {
         item.name.clone()
     } else {
         item.title.clone().unwrap_or_else(|| "Unknown".to_string())
     };
+    (is_series, year, title)
+}
 
+pub fn meta_to_search_result(item: &MetaItem) -> SearchResult {
+    let (is_series, year, title) = classify_meta_item(item);
     let cover = item.poster.clone().or_else(|| item.cover.clone());
 
     SearchResult {
@@ -41,22 +47,7 @@ pub fn metas_to_moviebox_search_json(metas: Vec<MetaItem>) -> serde_json::Value 
         .into_iter()
         .filter(|item| seen_ids.insert(item.id.clone()))
         .map(|item| {
-            let is_series = item.r#type.eq_ignore_ascii_case("series")
-                || item.r#type.eq_ignore_ascii_case("tv")
-                || item.r#type.eq_ignore_ascii_case("anime");
-            let year: String = item
-                .release_info
-                .as_deref()
-                .or(item.year.as_deref())
-                .or(item.released.as_deref())
-                .map(crate::tui::text::extract_4digit_year)
-                .unwrap_or_default();
-
-            let title = if !item.name.trim().is_empty() {
-                item.name.clone()
-            } else {
-                item.title.clone().unwrap_or_else(|| "Unknown".to_string())
-            };
+            let (is_series, year, title) = classify_meta_item(&item);
 
             let poster_url = item
                 .poster

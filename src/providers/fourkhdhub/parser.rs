@@ -590,3 +590,23 @@ fn normalize_filename(value: &str) -> String {
         .filter(|character| character.is_ascii_alphanumeric())
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_genre_categories_stay_in_sync_with_is_genre() {
+        // GENRE_CATEGORIES (mod.rs, used to build the /browse category list)
+        // and is_genre (here, used to filter detected genre tags out of a
+        // details page) are two independently hardcoded lists. Nothing else
+        // enforces they agree, so a label added to one without the other
+        // would silently break either browsing or genre-tag detection.
+        for (label, _slug) in crate::providers::fourkhdhub::GENRE_CATEGORIES {
+            assert!(
+                is_genre(&label.to_ascii_lowercase()),
+                "{label:?} is in GENRE_CATEGORIES but is_genre doesn't recognize it"
+            );
+        }
+    }
+}

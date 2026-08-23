@@ -340,8 +340,9 @@ impl DhakaFlixClient {
                 }
             });
 
-            if let Ok(resp) = self.client.post(&api_url).json(&body).send().await {
-                if let Ok(json) = resp.json::<serde_json::Value>().await {
+            match self.client.post(&api_url).json(&body).send().await {
+                Ok(resp) => match resp.json::<serde_json::Value>().await {
+                    Ok(json) => {
                     if let Some(items_arr) = json.get("items").and_then(|v| v.as_array()) {
                         for item in items_arr {
                             if let (Some(item_href), Some(size)) = (
@@ -426,6 +427,19 @@ impl DhakaFlixClient {
                             }
                         }
                     }
+                    }
+                    Err(error) => {
+                        log::warn!(
+                            "dhakaflix streams response parse failed: {error} [{}]",
+                            crate::logging::sanitize_url(&api_url)
+                        );
+                    }
+                },
+                Err(error) => {
+                    log::warn!(
+                        "dhakaflix streams request failed: {error} [{}]",
+                        crate::logging::sanitize_url(&api_url)
+                    );
                 }
             }
         }

@@ -7,6 +7,39 @@ impl App {
         crate::service::resolve_download_dir(self.state.download_dir.as_deref())
     }
 
+    /// A readable, filesystem-safe title for building download paths/folder
+    /// names from `selected_details`. Filters to alphanumeric/`-`/`_`/space
+    /// for readability, then runs the result through `safe_file_stem` so a
+    /// title that happens to collapse to a Windows-reserved device name
+    /// (`CON`, `NUL`, `COM1`, ...) doesn't produce an unusable path segment.
+    pub(super) fn safe_title_from_details(&self) -> String {
+        let raw_title = self
+            .state
+            .selected_details
+            .as_ref()
+            .and_then(|details| details.get("title"))
+            .and_then(|title| title.as_str())
+            .unwrap_or(crate::download::DEFAULT_STREAM_NAME);
+        let clean_title = crate::providers::moviebox::clean_moviebox_title(raw_title);
+        let readable = clean_title
+            .chars()
+            .map(|c| {
+                if c.is_alphanumeric() || c == '-' || c == '_' || c == ' ' {
+                    c
+                } else {
+                    ' '
+                }
+            })
+            .collect::<String>();
+        let readable = readable.split_whitespace().collect::<Vec<_>>().join(" ");
+        let readable = if readable.is_empty() {
+            crate::download::DEFAULT_STREAM_NAME.to_string()
+        } else {
+            readable
+        };
+        crate::download::safe_file_stem(&readable)
+    }
+
     pub(super) fn start_resilient_download(
         &mut self,
         subtitle_url: Option<String>,
@@ -33,14 +66,6 @@ impl App {
             return;
         };
 
-        let raw_title = self
-            .state
-            .selected_details
-            .as_ref()
-            .and_then(|details| details.get("title"))
-            .and_then(|title| title.as_str())
-            .unwrap_or(crate::download::DEFAULT_STREAM_NAME);
-        let clean_title = crate::providers::moviebox::clean_moviebox_title(raw_title);
         let is_series = self
             .state
             .selected_details
@@ -50,22 +75,7 @@ impl App {
             || !self.state.available_seasons.is_empty();
         let season = self.state.selected_season;
         let episode = self.state.selected_episode;
-        let safe_title = clean_title
-            .chars()
-            .map(|c| {
-                if c.is_alphanumeric() || c == '-' || c == '_' || c == ' ' {
-                    c
-                } else {
-                    ' '
-                }
-            })
-            .collect::<String>();
-        let safe_title = safe_title.split_whitespace().collect::<Vec<_>>().join(" ");
-        let safe_title = if safe_title.is_empty() {
-            crate::download::DEFAULT_STREAM_NAME.to_string()
-        } else {
-            safe_title
-        };
+        let safe_title = self.safe_title_from_details();
 
         let extension = link
             .split('?')
@@ -442,30 +452,7 @@ impl App {
                     let total = self.state.download_queue_total;
                     let num = total - remaining;
 
-                    let raw_title = self
-                        .state
-                        .selected_details
-                        .as_ref()
-                        .and_then(|details| details.get("title"))
-                        .and_then(|title| title.as_str())
-                        .unwrap_or(crate::download::DEFAULT_STREAM_NAME);
-                    let clean_title = crate::providers::moviebox::clean_moviebox_title(raw_title);
-                    let safe_title = clean_title
-                        .chars()
-                        .map(|c| {
-                            if c.is_alphanumeric() || c == '-' || c == '_' || c == ' ' {
-                                c
-                            } else {
-                                ' '
-                            }
-                        })
-                        .collect::<String>();
-                    let safe_title = safe_title.split_whitespace().collect::<Vec<_>>().join(" ");
-                    let safe_title = if safe_title.is_empty() {
-                        crate::download::DEFAULT_STREAM_NAME.to_string()
-                    } else {
-                        safe_title
-                    };
+                    let safe_title = self.safe_title_from_details();
 
                     let base_dir = self.resolve_download_base_dir();
                     let target_dir = base_dir

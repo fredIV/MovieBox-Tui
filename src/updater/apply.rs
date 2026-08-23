@@ -177,6 +177,18 @@ fn spawn_windows_helper(staged_path: &Path, current_exe: &Path) -> Result<(), St
     Ok(())
 }
 
+/// Restarts into the freshly-installed binary after a successful self-update.
+///
+/// Unix only: `WindowsHelper` (the only Windows environment `apply_staged_binary`
+/// ever returns, see `detect_environment`) already spawned a `.bat` script that
+/// waits for this process to exit, moves the staged binary into place, and
+/// starts it itself. Calling this on Windows would spawn `exe_path` while it
+/// still points at the *old* binary (the helper hasn't moved the new one into
+/// place yet, since it's still waiting for this very process to exit) — a
+/// stale duplicate launched right alongside the helper's correctly-updated
+/// one. The caller already unconditionally exits after this returns, which is
+/// exactly the signal the helper's wait loop needs, so there's nothing left
+/// for this function to do on Windows.
 pub fn restart_process(exe_path: &Path) -> Result<(), String> {
     #[cfg(unix)]
     {
@@ -188,10 +200,7 @@ pub fn restart_process(exe_path: &Path) -> Result<(), String> {
 
     #[cfg(windows)]
     {
-        let args: Vec<String> = std::env::args().skip(1).collect();
-        match Command::new(exe_path).args(&args).spawn() {
-            Ok(_) => std::process::exit(0),
-            Err(e) => Err(format!("failed to spawn restarted process: {e}")),
-        }
+        let _ = exe_path;
+        Ok(())
     }
 }

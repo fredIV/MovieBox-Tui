@@ -536,14 +536,12 @@ impl App {
                         self.state.active_resource_request =
                             self.state.active_resource_request.wrapping_add(1);
                         self.state.stream_pool.clear();
-                        self.state.pending_episode_fetch = None;
-                        self.state.selected_details = None;
-                        self.state.selected_resources = None;
-                        self.state.active_subject_id = None;
-                        self.state.available_seasons.clear();
-                        self.state.available_episode_numbers.clear();
-                        self.state.is_fetching_streams = false;
-                        self.state.stream_error = None;
+                        // Routes through the canonical reset (also clears
+                        // pending_autoplay_resource_index) so a stale index
+                        // can't fire an unwanted autoplay if the user backs
+                        // out mid-fetch and later opens an unrelated title
+                        // whose episode streams happen to resolve after.
+                        self.state.clear_details_state();
                         self.state.poster_image = None;
                         self.state.poster_protocol = None;
                         self.state.active_screen = Screen::Home;

@@ -3,6 +3,9 @@ use crate::providers::models::{
     CatalogItem, Episode, MediaDetails, MediaType, ProviderKind, ProviderMediaId, Release, Season,
     SourceMirror,
 };
+use crate::providers::release_meta::{
+    detect_codec, detect_language, detect_quality, normalize_language_label,
+};
 use reqwest::Url;
 use scraper::{ElementRef, Html, Selector};
 use std::collections::{BTreeMap, HashMap};
@@ -438,144 +441,6 @@ fn parse_size_bytes(value: &str) -> Option<u64> {
         }
     }
     None
-}
-
-fn detect_quality(value: &str) -> Option<String> {
-    ["2160p", "1080p", "720p", "480p"]
-        .into_iter()
-        .find(|quality| {
-            value
-                .to_ascii_lowercase()
-                .contains(&quality.to_ascii_lowercase())
-        })
-        .map(str::to_string)
-}
-
-fn detect_codec(value: &str) -> Option<String> {
-    let lower = value.to_ascii_lowercase();
-    if lower.contains("av1") {
-        Some("AV1".into())
-    } else if lower.contains("h.265") || lower.contains("h265") || lower.contains("x265") {
-        Some("H.265".into())
-    } else if lower.contains("hevc") {
-        Some("HEVC".into())
-    } else if lower.contains("h.264") || lower.contains("h264") || lower.contains("x264") {
-        Some("H.264".into())
-    } else if lower.contains("remux") {
-        Some("REMUX".into())
-    } else {
-        None
-    }
-}
-
-fn detect_language(value: &str) -> Option<String> {
-    let lower = value.to_ascii_lowercase();
-
-    let lang_patterns: &[(&[&str], &str)] = &[
-        (&["hindi", "hin"], "Hindi"),
-        (&["english", "eng"], "English"),
-        (&["tamil", "tam"], "Tamil"),
-        (&["telugu", "tel"], "Telugu"),
-        (&["kannada", "kan"], "Kannada"),
-        (&["malayalam", "mal"], "Malayalam"),
-        (&["bengali", "ben", "bangla"], "Bengali"),
-        (&["marathi", "mar"], "Marathi"),
-        (&["punjabi", "pan", "pun"], "Punjabi"),
-        (&["gujarati", "guj"], "Gujarati"),
-        (&["urdu", "urd"], "Urdu"),
-        (&["japanese", "jap", "jpn"], "Japanese"),
-        (&["korean", "kor"], "Korean"),
-        (&["chinese", "chi", "mandarin", "cantonese"], "Chinese"),
-        (&["spanish", "spa", "esp", "castilian"], "Spanish"),
-        (&["french", "fre", "fra"], "French"),
-        (&["german", "ger", "deu"], "German"),
-        (&["italian", "ita"], "Italian"),
-        (&["portuguese", "por"], "Portuguese"),
-        (&["russian", "rus"], "Russian"),
-        (&["arabic", "ara"], "Arabic"),
-        (&["turkish", "tur"], "Turkish"),
-        (&["thai"], "Thai"),
-        (&["indonesian", "ind"], "Indonesian"),
-        (&["vietnamese", "vie"], "Vietnamese"),
-        (&["polish", "pol"], "Polish"),
-        (&["dutch", "dut", "nld"], "Dutch"),
-        (&["swedish", "swe"], "Swedish"),
-        (&["danish", "dan"], "Danish"),
-        (&["norwegian", "nor"], "Norwegian"),
-        (&["finnish", "fin"], "Finnish"),
-    ];
-
-    let mut found_langs: Vec<(usize, &str)> = Vec::new();
-
-    for (patterns, lang_name) in lang_patterns {
-        for pattern in *patterns {
-            let mut search_idx = 0;
-            while let Some(pos) = lower[search_idx..].find(pattern) {
-                let actual_pos = search_idx + pos;
-                let end_pos = actual_pos + pattern.len();
-
-                let prev_ok = actual_pos == 0
-                    || lower
-                        .get(..actual_pos)
-                        .and_then(|s| s.chars().last())
-                        .is_none_or(|c| !c.is_alphabetic());
-                let next_ok = end_pos >= lower.len()
-                    || lower
-                        .get(end_pos..)
-                        .and_then(|s| s.chars().next())
-                        .is_none_or(|c| !c.is_alphabetic());
-
-                if prev_ok && next_ok {
-                    if !found_langs.iter().any(|(_, name)| *name == *lang_name) {
-                        found_langs.push((actual_pos, lang_name));
-                    }
-                    break;
-                }
-                search_idx = actual_pos + 1;
-            }
-        }
-    }
-
-    if !found_langs.is_empty() {
-        found_langs.sort_by_key(|(pos, _)| *pos);
-        let joined = found_langs
-            .into_iter()
-            .map(|(_, name)| name)
-            .collect::<Vec<_>>()
-            .join(", ");
-        return Some(joined);
-    }
-
-    if lower.contains("multi audio") || lower.contains("multi-audio") {
-        Some("Multi Audio".into())
-    } else if lower.contains("dual audio") || lower.contains("dual-audio") {
-        Some("Dual Audio".into())
-    } else {
-        None
-    }
-}
-
-fn normalize_language_label(value: &str) -> Option<String> {
-    if let Some(detected) = detect_language(value) {
-        return Some(detected);
-    }
-    let value = value
-        .split(['|', '/', '+', ','])
-        .map(str::trim)
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(", ");
-    if value.is_empty()
-        || value.len() > 80
-        || matches!(
-            value.to_ascii_lowercase().as_str(),
-            "n/a" | "na" | "unknown"
-        )
-    {
-        None
-    } else {
-        Some(value)
-    }
 }
 
 fn is_archive(value: &str) -> bool {

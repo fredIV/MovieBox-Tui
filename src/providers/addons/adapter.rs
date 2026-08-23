@@ -1,6 +1,7 @@
 use super::models::{MetaDetail, MetaItem, StreamItem};
 use crate::models::SearchResult;
 use crate::providers::models::{PlaybackSource, ProviderKind, Release, SourceMirror};
+use crate::providers::release_meta::{detect_codec, detect_language, detect_quality};
 use std::collections::BTreeMap;
 
 /// (is_series, release year, title) derived from a catalog item's loosely
@@ -176,42 +177,6 @@ pub fn meta_detail_to_moviebox_json(detail: &MetaDetail) -> serde_json::Value {
     })
 }
 
-pub fn parse_quality(text: &str) -> Option<String> {
-    let upper = text.to_ascii_uppercase();
-    if upper.contains("2160P") || upper.contains("4K") || upper.contains("UHD") {
-        Some("2160p".to_string())
-    } else if upper.contains("1080P") || upper.contains("FHD") || upper.contains("FULL HD") {
-        Some("1080p".to_string())
-    } else if upper.contains("720P") || upper.contains("HD") {
-        Some("720p".to_string())
-    } else if upper.contains("480P") || upper.contains("SD") {
-        Some("480p".to_string())
-    } else {
-        None
-    }
-}
-
-pub fn parse_codec(text: &str) -> Option<String> {
-    let upper = text.to_ascii_uppercase();
-    if upper.contains("HEVC")
-        || upper.contains("X265")
-        || upper.contains("H.265")
-        || upper.contains("H265")
-    {
-        Some("HEVC/x265".to_string())
-    } else if upper.contains("X264")
-        || upper.contains("H.264")
-        || upper.contains("H264")
-        || upper.contains("AVC")
-    {
-        Some("AVC/x264".to_string())
-    } else if upper.contains("AV1") {
-        Some("AV1".to_string())
-    } else {
-        None
-    }
-}
-
 pub fn parse_size_bytes_from_text(text: &str) -> Option<u64> {
     let lower = text.to_ascii_lowercase();
     let parts: Vec<&str> = lower.split_whitespace().collect();
@@ -242,51 +207,6 @@ pub fn parse_size_bytes_from_text(text: &str) -> Option<u64> {
         }
     }
     None
-}
-
-pub fn parse_audio_tracks(text: &str) -> Option<String> {
-    let upper = text.to_ascii_uppercase();
-    let mut langs = Vec::new();
-    let candidates = [
-        ("HINDI", "Hindi"),
-        ("ENGLISH", "English"),
-        ("ENG", "English"),
-        ("HIN", "Hindi"),
-        ("TAMIL", "Tamil"),
-        ("TELUGU", "Telugu"),
-        ("BENGALI", "Bengali"),
-        ("BEN", "Bengali"),
-        ("MALAYALAM", "Malayalam"),
-        ("KANNADA", "Kannada"),
-        ("MARATHI", "Marathi"),
-        ("PUNJABI", "Punjabi"),
-        ("GUJARATI", "Gujarati"),
-        ("URDU", "Urdu"),
-        ("SPANISH", "Spanish"),
-        ("FRENCH", "French"),
-        ("GERMAN", "German"),
-        ("ITALIAN", "Italian"),
-        ("JAPANESE", "Japanese"),
-        ("JAP", "Japanese"),
-        ("KOREAN", "Korean"),
-        ("KOR", "Korean"),
-        ("RUSSIAN", "Russian"),
-        ("CHINESE", "Chinese"),
-        ("DUAL", "Dual Audio"),
-        ("MULTI", "Multi Audio"),
-    ];
-
-    for (needle, label) in candidates {
-        if upper.contains(needle) && !langs.contains(&label) {
-            langs.push(label);
-        }
-    }
-
-    if langs.is_empty() {
-        None
-    } else {
-        Some(langs.join(" + "))
-    }
 }
 
 fn extract_domain_label(url: &str) -> Option<String> {
@@ -513,9 +433,9 @@ pub fn stream_item_to_release(
         }
     }
 
-    let quality = parse_quality(&combined_text);
-    let codec = parse_codec(&combined_text);
-    let language = parse_audio_tracks(&combined_text);
+    let quality = detect_quality(&combined_text);
+    let codec = detect_codec(&combined_text);
+    let language = detect_language(&combined_text);
 
     let size_bytes = stream
         .behavior_hints

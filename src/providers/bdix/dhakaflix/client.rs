@@ -8,6 +8,7 @@ use thiserror::Error;
 use crate::providers::models::{
     CatalogItem, MediaDetails, MediaType, ProviderKind, ProviderMediaId, Release,
 };
+use crate::providers::release_meta::{detect_codec, detect_language, detect_quality};
 
 #[derive(Debug, Error)]
 pub enum DhakaFlixError {
@@ -368,45 +369,9 @@ impl DhakaFlixClient {
                                     continue;
                                 }
 
-                                let quality = if f_lower.contains("1080p") {
-                                    Some("1080p".to_string())
-                                } else if filename_decoded.to_lowercase().contains("720p") {
-                                    Some("720p".to_string())
-                                } else if filename_decoded.to_lowercase().contains("2160p")
-                                    || filename_decoded.to_lowercase().contains("4k")
-                                {
-                                    Some("4K".to_string())
-                                } else {
-                                    Some("HD".to_string())
-                                };
-
-                                let mut language = None;
-                                let mut codec = None;
-
-                                if f_lower.contains("hindi") {
-                                    language = Some("Hindi".to_string());
-                                } else if f_lower.contains("bengali") || f_lower.contains("bangla")
-                                {
-                                    language = Some("Bengali".to_string());
-                                } else if f_lower.contains("tamil") {
-                                    language = Some("Tamil".to_string());
-                                } else if f_lower.contains("telugu") {
-                                    language = Some("Telugu".to_string());
-                                } else if f_lower.contains("dual") {
-                                    language = Some("Dual Audio".to_string());
-                                } else if f_lower.contains("multi") {
-                                    language = Some("Multi Audio".to_string());
-                                } else if f_lower.contains("english") {
-                                    language = Some("English".to_string());
-                                }
-
-                                if f_lower.contains("hevc") || f_lower.contains("x265") {
-                                    codec = Some("HEVC".to_string());
-                                } else if f_lower.contains("x264") || f_lower.contains("h264") {
-                                    codec = Some("x264".to_string());
-                                } else if f_lower.contains("av1") {
-                                    codec = Some("AV1".to_string());
-                                }
+                                let quality = detect_quality(&filename_decoded);
+                                let language = detect_language(&filename_decoded);
+                                let codec = detect_codec(&filename_decoded);
 
                                 releases.push(Release {
                                     provider: ProviderKind::BdixDhakaFlix,

@@ -3,6 +3,7 @@ pub mod bdix;
 pub mod fourkhdhub;
 pub mod models;
 pub mod moviebox;
+pub mod release_meta;
 pub mod tv;
 
 pub use tv as m3u;

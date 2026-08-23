@@ -103,6 +103,7 @@ impl App {
             log::warn!("4KHDHub client unavailable; provider will be disabled");
         }
         state.tmdb_available = service.tmdb_client.is_some();
+        state.opensubtitles_available = service.opensubtitles_client.is_some();
 
         let mut app = Self {
             theme,

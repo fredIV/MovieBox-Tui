@@ -17,6 +17,8 @@ pub enum SlashCommand {
     ToggleSourceRetry,
     ToggleUnifiedSearch,
     ClearCache,
+    Logs,
+    Settings,
     Github,
     Export,
     ExportHistory,
@@ -48,6 +50,8 @@ pub enum ParsedCommand<'a> {
     ToggleSourceRetry,
     ToggleUnifiedSearch,
     ClearCache,
+    Logs,
+    Settings,
     Github,
     Export(&'a str),
     ExportHistory(&'a str),
@@ -63,7 +67,7 @@ pub enum ParsedCommand<'a> {
 }
 
 impl SlashCommand {
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 29] = [
         Self::Browse,
         Self::History,
         Self::Stats,
@@ -79,6 +83,8 @@ impl SlashCommand {
         Self::ToggleSourceRetry,
         Self::ToggleUnifiedSearch,
         Self::ClearCache,
+        Self::Logs,
+        Self::Settings,
         Self::Github,
         Self::Export,
         Self::ExportHistory,
@@ -110,6 +116,8 @@ impl SlashCommand {
             Self::ToggleSourceRetry => "/toggle-source-retry",
             Self::ToggleUnifiedSearch => "/toggle-unified-search",
             Self::ClearCache => "/clear-cache",
+            Self::Logs => "/logs",
+            Self::Settings => "/settings",
             Self::Github => "/github",
             Self::Export => "/export",
             Self::ExportHistory => "/export-history",
@@ -166,6 +174,8 @@ impl SlashCommand {
                 }
             }
             Self::ClearCache => "Clear cached data",
+            Self::Logs => "View recent log entries",
+            Self::Settings => "View current settings & configuration",
             Self::Github => "Open project repository",
             Self::Export => "Back up favorites & history to a file",
             Self::ExportHistory => "Export watch history as a CSV file",
@@ -228,6 +238,8 @@ impl SlashCommand {
             | Self::ToggleSourceRetry
             | Self::ToggleUnifiedSearch
             | Self::ClearCache
+            | Self::Logs
+            | Self::Settings
             | Self::Github
             | Self::Export
             | Self::ExportHistory
@@ -307,6 +319,8 @@ impl SlashCommand {
             "/toggle-autoplay" => Some(ParsedCommand::ToggleAutoplay),
             "/toggle-source-retry" => Some(ParsedCommand::ToggleSourceRetry),
             "/toggle-unified-search" => Some(ParsedCommand::ToggleUnifiedSearch),
+            "/logs" => Some(ParsedCommand::Logs),
+            "/settings" => Some(ParsedCommand::Settings),
             "/clear-cache" => Some(ParsedCommand::ClearCache),
             "/github" => Some(ParsedCommand::Github),
             "/export" => Some(ParsedCommand::Export(arg)),

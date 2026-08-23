@@ -280,6 +280,24 @@ impl App {
                 }
                 Some(true)
             }
+            crate::tui::commands::ParsedCommand::Logs => {
+                self.state.search_query.clear();
+                self.state.input_mode = InputMode::Normal;
+                self.state.show_help = false;
+                self.state.show_stats = false;
+                self.state.show_settings = false;
+                self.state.show_logs = true;
+                Some(true)
+            }
+            crate::tui::commands::ParsedCommand::Settings => {
+                self.state.search_query.clear();
+                self.state.input_mode = InputMode::Normal;
+                self.state.show_help = false;
+                self.state.show_stats = false;
+                self.state.show_logs = false;
+                self.state.show_settings = true;
+                Some(true)
+            }
             crate::tui::commands::ParsedCommand::Favorites => {
                 if current_mode == crate::tui::state::AppMode::Tv {
                     self.state.search_query.clear();

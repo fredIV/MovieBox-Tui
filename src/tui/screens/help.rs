@@ -272,6 +272,14 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
         Span::styled("Watch Stats Summary", theme.text),
     ]));
     help_text.push(Line::from(vec![
+        Span::styled("    /logs          ", theme.header),
+        Span::styled("View Recent Log Entries", theme.text),
+    ]));
+    help_text.push(Line::from(vec![
+        Span::styled("    /settings      ", theme.header),
+        Span::styled("View Current Settings", theme.text),
+    ]));
+    help_text.push(Line::from(vec![
         Span::styled("    /export        ", theme.header),
         Span::styled("Back Up Favorites & History", theme.text),
     ]));

@@ -109,6 +109,8 @@ pub struct AppState {
 
     pub show_help: bool,
     pub show_stats: bool,
+    pub show_logs: bool,
+    pub show_settings: bool,
     pub visible_items: usize,
 
     pub active_resource_request: u64,
@@ -234,6 +236,7 @@ pub struct AppState {
     pub active_homepage_category: Option<String>,
     pub active_fourkhdhub_request: u64,
     pub tmdb_available: bool,
+    pub opensubtitles_available: bool,
 }
 
 impl Default for AppState {
@@ -304,6 +307,8 @@ impl Default for AppState {
             image_cache: lru::LruCache::new(cache_capacity(10)),
             show_help: false,
             show_stats: false,
+            show_logs: false,
+            show_settings: false,
             visible_items: 10,
             active_resource_request: 0,
             active_search_request: 0,
@@ -412,6 +417,7 @@ impl Default for AppState {
             active_homepage_category: None,
             active_fourkhdhub_request: 0,
             tmdb_available: false,
+            opensubtitles_available: false,
         }
     }
 }

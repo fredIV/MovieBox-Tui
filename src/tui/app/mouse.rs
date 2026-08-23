@@ -121,6 +121,16 @@ impl App {
             return true;
         }
 
+        if self.state.show_logs {
+            self.state.show_logs = false;
+            return true;
+        }
+
+        if self.state.show_settings {
+            self.state.show_settings = false;
+            return true;
+        }
+
         if let Some((ver, notes)) = &self.state.update_available {
             let layout = crate::tui::overlay::update_modal_layout(area, notes);
             if layout

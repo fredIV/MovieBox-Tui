@@ -498,6 +498,14 @@ impl App {
                     self.state.show_stats = false;
                     return None;
                 }
+                if self.state.show_logs {
+                    self.state.show_logs = false;
+                    return None;
+                }
+                if self.state.show_settings {
+                    self.state.show_settings = false;
+                    return None;
+                }
                 if self.state.show_browse_popup {
                     self.state.show_browse_popup = false;
                     self.state.browse_list_state.select(None);

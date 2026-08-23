@@ -407,6 +407,12 @@ impl App {
         if self.state.show_stats {
             crate::tui::screens::stats::draw(frame, main_area, &self.state, &self.theme);
         }
+        if self.state.show_logs {
+            crate::tui::screens::logs::draw(frame, main_area, &self.state, &self.theme);
+        }
+        if self.state.show_settings {
+            crate::tui::screens::settings::draw(frame, main_area, &self.state, &self.theme);
+        }
         if let Some(prog) = self.state.download_progress {
             if let Some(dl_area) = download_area {
                 use ratatui::widgets::{Block, Borders, Gauge};

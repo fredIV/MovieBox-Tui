@@ -14,6 +14,16 @@ fn should_autoplay(completed: bool, was_replaced: bool, exited_cleanly: bool) ->
     completed && !was_replaced && exited_cleanly
 }
 
+/// True when a player exit deserves a warning log even though it's outside
+/// the narrow startup-crash window (see `PlayerCrashed` handling below): a
+/// non-zero exit that wasn't us deliberately killing it to hand off to a
+/// newer playback request. Covers e.g. VLC dying mid-scrub well into a
+/// network stream, which previously exited this branch silently with its
+/// stderr captured but never surfaced anywhere.
+fn should_log_unexpected_exit(was_replaced: bool, exit_success: bool) -> bool {
+    !was_replaced && !exit_success
+}
+
 impl App {
     fn preferred_playback_player(
         &self,
@@ -394,6 +404,19 @@ impl App {
                                 ))
                                 .ok();
                         } else {
+                            if should_log_unexpected_exit(was_replaced, status.success()) {
+                                log::warn!(
+                                    "player {:?} exited with status {:?} after {}s: {}",
+                                    kind,
+                                    status.code(),
+                                    start_time.elapsed().as_secs(),
+                                    if clean_error.is_empty() {
+                                        "no stderr output"
+                                    } else {
+                                        &clean_error
+                                    }
+                                );
+                            }
                             sender.send(Action::ReconcileHistory).ok();
 
                             if let Some(item) = history_item {
@@ -936,5 +959,24 @@ mod tests {
         // of a video. The last polled position can read as "complete" even
         // though the player crashed rather than finishing normally.
         assert!(!should_autoplay(true, false, false));
+    }
+
+    #[test]
+    fn test_should_log_unexpected_exit_on_late_crash() {
+        // A crash outside the 3-second startup window (e.g. mid-scrub)
+        // used to fall through this branch with no logging at all.
+        assert!(should_log_unexpected_exit(false, false));
+    }
+
+    #[test]
+    fn test_should_log_unexpected_exit_false_on_clean_exit() {
+        assert!(!should_log_unexpected_exit(false, true));
+    }
+
+    #[test]
+    fn test_should_log_unexpected_exit_false_when_replaced() {
+        // A deliberate kill-to-hand-off also exits non-zero; that's
+        // expected, not a crash worth logging.
+        assert!(!should_log_unexpected_exit(true, false));
     }
 }

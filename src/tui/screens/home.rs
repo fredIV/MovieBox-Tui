@@ -1733,7 +1733,8 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &mut AppState, theme: &Theme) 
                 .map(|target| target.label)
                 .collect()
         } else if state.active_provider == crate::providers::models::ProviderKind::FourKHdHub {
-            std::iter::once("Top Rated".to_string())
+            ["Trending".to_string(), "Top Rated".to_string()]
+                .into_iter()
                 .chain(
                     crate::providers::fourkhdhub::GENRE_CATEGORIES
                         .iter()

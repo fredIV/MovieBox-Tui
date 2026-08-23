@@ -106,7 +106,7 @@ impl App {
                 )
                 .len()
             } else if is_fourkhdhub {
-                1 + crate::providers::fourkhdhub::GENRE_CATEGORIES.len()
+                2 + crate::providers::fourkhdhub::GENRE_CATEGORIES.len()
             } else {
                 crate::tui::state::BrowsePreset::ALL.len() + self.state.homepage_categories.len()
             };
@@ -144,10 +144,14 @@ impl App {
                     } else if is_fourkhdhub {
                         if index == 0 {
                             self.action_sender
+                                .send(Action::SelectFourKHdHubTrending)
+                                .ok();
+                        } else if index == 1 {
+                            self.action_sender
                                 .send(Action::SelectFourKHdHubTopRated)
                                 .ok();
                         } else if let Some((_, slug)) =
-                            crate::providers::fourkhdhub::GENRE_CATEGORIES.get(index - 1)
+                            crate::providers::fourkhdhub::GENRE_CATEGORIES.get(index - 2)
                         {
                             self.action_sender
                                 .send(Action::SelectFourKHdHubCategory(slug.to_string()))
@@ -686,6 +690,15 @@ impl App {
                             && self.state.favorites_available()
                         {
                             self.action_sender.send(Action::ToggleFavorite).ok();
+                        }
+                    }
+                    KeyCode::Char('m') | KeyCode::Char('M') => {
+                        if !self.state.subtitle_popup
+                            && !self.state.player_picker_popup
+                            && !self.state.show_season_download_confirm
+                            && !self.state.show_episode_download_confirm
+                        {
+                            self.action_sender.send(Action::ShowSimilarTitles).ok();
                         }
                     }
 

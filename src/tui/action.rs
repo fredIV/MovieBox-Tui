@@ -166,4 +166,10 @@ pub enum Action {
     SelectFourKHdHubTopRated,
     FourKHdHubTopRatedReady(u64, Vec<crate::tui::state::SearchResult>),
     FourKHdHubTopRatedFailed(u64, String),
+    SelectFourKHdHubTrending,
+    FourKHdHubTrendingReady(u64, Vec<crate::tui::state::SearchResult>),
+    FourKHdHubTrendingFailed(u64, String),
+    ShowSimilarTitles,
+    SimilarTitlesReady(u64, Vec<crate::tmdb::TmdbMatch>),
+    SimilarTitlesFailed(u64, String),
 }

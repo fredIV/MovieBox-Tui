@@ -261,7 +261,13 @@ impl App {
             | Action::FourKHdHubCategoryFailed(..)
             | Action::SelectFourKHdHubTopRated
             | Action::FourKHdHubTopRatedReady(..)
-            | Action::FourKHdHubTopRatedFailed(..) => {
+            | Action::FourKHdHubTopRatedFailed(..)
+            | Action::SelectFourKHdHubTrending
+            | Action::FourKHdHubTrendingReady(..)
+            | Action::FourKHdHubTrendingFailed(..)
+            | Action::ShowSimilarTitles
+            | Action::SimilarTitlesReady(..)
+            | Action::SimilarTitlesFailed(..) => {
                 self.handle_shelves(action).await;
             }
 

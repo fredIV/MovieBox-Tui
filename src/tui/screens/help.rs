@@ -124,6 +124,10 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
             Span::styled("Favorite / Unfavorite (Details)", theme.text),
         ]));
         help_text.push(Line::from(vec![
+            Span::styled("    [m]            ", theme.header),
+            Span::styled("More Like This (Details)", theme.text),
+        ]));
+        help_text.push(Line::from(vec![
             Span::styled("    /favorites     ", theme.header),
             Span::styled("Favorited Titles", theme.text),
         ]));
@@ -174,6 +178,10 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
         help_text.push(Line::from(vec![
             Span::styled("    [f]            ", theme.header),
             Span::styled("Favorite / Unfavorite (Details)", theme.text),
+        ]));
+        help_text.push(Line::from(vec![
+            Span::styled("    [m]            ", theme.header),
+            Span::styled("More Like This (Details)", theme.text),
         ]));
         help_text.push(Line::from(vec![
             Span::styled("    [d]            ", theme.header),

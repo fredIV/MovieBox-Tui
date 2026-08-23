@@ -496,3 +496,34 @@ pub fn get_tmdb_genre_cache(media_type: &str) -> Option<serde_json::Value> {
 pub fn set_tmdb_genre_cache(media_type: &str, data: &serde_json::Value) {
     write_json_cache(&get_tmdb_genre_path(media_type), data);
 }
+
+fn get_tmdb_trending_path(media_type: &str) -> PathBuf {
+    let mut path = crate::config::cache_dir();
+    path.push(TMDB_CACHE_DIR);
+    path.push(format!("trending_{media_type}.json"));
+    path
+}
+
+pub fn get_tmdb_trending_cache(media_type: &str) -> Option<serde_json::Value> {
+    read_json_cache(&get_tmdb_trending_path(media_type), CACHE_EXPIRY_SECS)
+}
+
+pub fn set_tmdb_trending_cache(media_type: &str, data: &serde_json::Value) {
+    write_json_cache(&get_tmdb_trending_path(media_type), data);
+}
+
+fn get_tmdb_similar_path(media_type: &str, tmdb_id: u64) -> PathBuf {
+    let mut path = crate::config::cache_dir();
+    path.push(TMDB_CACHE_DIR);
+    path.push("similar");
+    path.push(format!("{media_type}_{tmdb_id}.json"));
+    path
+}
+
+pub fn get_tmdb_similar_cache(media_type: &str, tmdb_id: u64) -> Option<serde_json::Value> {
+    read_json_cache(&get_tmdb_similar_path(media_type, tmdb_id), CACHE_EXPIRY_SECS)
+}
+
+pub fn set_tmdb_similar_cache(media_type: &str, tmdb_id: u64, data: &serde_json::Value) {
+    write_json_cache(&get_tmdb_similar_path(media_type, tmdb_id), data);
+}

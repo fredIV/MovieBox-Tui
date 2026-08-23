@@ -171,6 +171,68 @@ impl TmdbClient {
         );
         result
     }
+
+    /// TMDb IDs currently trending this week, most popular first. Meant for
+    /// filtering/ranking a provider's own catalog against — TMDb's catalog
+    /// isn't itself a source of playable items here — not for sourcing
+    /// results directly.
+    pub async fn trending_ids(&self, media_type: &str) -> Vec<u64> {
+        if let Some(cached) = crate::cache::get_tmdb_trending_cache(media_type) {
+            return parse_id_list(&cached);
+        }
+        let path = format!("/trending/{media_type}/week");
+        match self.get(&path, &[]).await {
+            Ok(payload) => {
+                crate::cache::set_tmdb_trending_cache(media_type, &payload);
+                parse_id_list(&payload)
+            }
+            Err(error) => {
+                log::warn!("tmdb trending fetch failed for {media_type}: {error}");
+                Vec::new()
+            }
+        }
+    }
+
+    /// Titles TMDb considers similar to `tmdb_id`, for a "More Like This"
+    /// panel. Genres are left empty (unlike `find_match`) since resolving
+    /// them would cost an extra request this panel doesn't need.
+    pub async fn similar(&self, media_type: &str, tmdb_id: u64) -> Vec<TmdbMatch> {
+        if let Some(cached) = crate::cache::get_tmdb_similar_cache(media_type, tmdb_id) {
+            return parse_match_list(&cached);
+        }
+        let path = format!("/{media_type}/{tmdb_id}/similar");
+        match self.get(&path, &[]).await {
+            Ok(payload) => {
+                crate::cache::set_tmdb_similar_cache(media_type, tmdb_id, &payload);
+                parse_match_list(&payload)
+            }
+            Err(error) => {
+                log::warn!("tmdb similar fetch failed for {media_type}/{tmdb_id}: {error}");
+                Vec::new()
+            }
+        }
+    }
+}
+
+fn parse_id_list(payload: &serde_json::Value) -> Vec<u64> {
+    payload
+        .get("results")
+        .and_then(|r| r.as_array())
+        .map(|results| results.iter().filter_map(|r| r.get("id")?.as_u64()).collect())
+        .unwrap_or_default()
+}
+
+fn parse_match_list(payload: &serde_json::Value) -> Vec<TmdbMatch> {
+    payload
+        .get("results")
+        .and_then(|r| r.as_array())
+        .map(|results| {
+            results
+                .iter()
+                .filter_map(|item| parse_match_item(item, None))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn parse_genre_map(payload: &serde_json::Value) -> std::collections::HashMap<u64, String> {
@@ -201,36 +263,45 @@ fn best_match(
     payload: &serde_json::Value,
     genre_map: &std::collections::HashMap<u64, String>,
 ) -> Option<TmdbMatch> {
-    let results = payload.get("results")?.as_array()?;
-    let first = results.first()?;
+    let first = payload.get("results")?.as_array()?.first()?;
+    parse_match_item(first, Some(genre_map))
+}
 
-    let tmdb_id = first.get("id")?.as_u64()?;
-    let title = first
+/// Parses one TMDb search/trending/similar result item. `genre_map` resolves
+/// `genre_ids` to names when available (`find_match`'s use case); passing
+/// `None` skips that resolution (`similar`'s use case, which doesn't need
+/// genres and would otherwise cost an extra request to look them up).
+fn parse_match_item(
+    item: &serde_json::Value,
+    genre_map: Option<&std::collections::HashMap<u64, String>>,
+) -> Option<TmdbMatch> {
+    let tmdb_id = item.get("id")?.as_u64()?;
+    let title = item
         .get("title")
-        .or_else(|| first.get("name"))
+        .or_else(|| item.get("name"))
         .and_then(|t| t.as_str())?
         .to_string();
-    let year = first
+    let year = item
         .get("release_date")
-        .or_else(|| first.get("first_air_date"))
+        .or_else(|| item.get("first_air_date"))
         .and_then(|d| d.as_str())
         .unwrap_or("")
         .split('-')
         .next()
         .unwrap_or("")
         .to_string();
-    let genres = first
+    let genres = item
         .get("genre_ids")
         .and_then(|g| g.as_array())
         .map(|ids| {
             ids.iter()
                 .filter_map(|id| id.as_u64())
-                .filter_map(|id| genre_map.get(&id).cloned())
+                .filter_map(|id| genre_map.and_then(|m| m.get(&id)).cloned())
                 .collect()
         })
         .unwrap_or_default();
-    let rating = first.get("vote_average").and_then(|v| v.as_f64()).unwrap_or(0.0);
-    let popularity = first.get("popularity").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let rating = item.get("vote_average").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let popularity = item.get("popularity").and_then(|v| v.as_f64()).unwrap_or(0.0);
 
     Some(TmdbMatch {
         tmdb_id,
@@ -331,6 +402,29 @@ mod tests {
         let start = Instant::now();
         limiter.wait_turn().await;
         assert!(start.elapsed() >= MIN_REQUEST_INTERVAL);
+    }
+
+    #[test]
+    fn test_parse_id_list_extracts_ids_in_order() {
+        let payload = serde_json::json!({
+            "results": [{ "id": 10 }, { "id": 20 }, { "id": 30 }]
+        });
+        assert_eq!(parse_id_list(&payload), vec![10, 20, 30]);
+    }
+
+    #[test]
+    fn test_parse_id_list_empty_when_no_results() {
+        let payload = serde_json::json!({});
+        assert!(parse_id_list(&payload).is_empty());
+    }
+
+    #[test]
+    fn test_parse_match_list_skips_genre_resolution() {
+        let payload = sample_search_payload();
+        let matches = parse_match_list(&payload);
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].title, "Dune");
+        assert!(matches[0].genres.is_empty());
     }
 
     #[test]

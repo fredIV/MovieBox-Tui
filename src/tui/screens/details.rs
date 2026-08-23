@@ -1229,6 +1229,38 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &mut AppState, theme: &Theme) 
         );
     }
 
+    if state.similar_titles_popup {
+        let items: Vec<String> = if state.is_loading_similar_titles {
+            vec!["Loading...".to_string()]
+        } else {
+            state
+                .similar_titles
+                .iter()
+                .map(|m| {
+                    let year = if m.year.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({})", m.year)
+                    };
+                    format!("{}{} · \u{2605} {:.1}", m.title, year, m.rating)
+                })
+                .collect()
+        };
+        crate::tui::overlay::picker(
+            frame,
+            area,
+            &items,
+            &mut state.similar_titles_list_state,
+            crate::tui::overlay::PickerSpec {
+                title: "More Like This",
+                confirm_label: "Search",
+                minimum_width: 36,
+            },
+            theme,
+            state.basic_terminal,
+        );
+    }
+
     if state.show_season_download_confirm {
         let season_idx = state.selected_season;
         let eps_count = if season_idx > 0 && season_idx <= state.available_episode_numbers.len() {

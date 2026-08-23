@@ -1,6 +1,6 @@
 use super::App;
 use crate::providers::models::ProviderKind;
-use crate::tui::{action::Action, state::Screen, state::SearchResult};
+use crate::tui::{action::Action, overlay::NotificationKind, state::Screen, state::SearchResult};
 
 const TOP_MOVIES_SHELF_TITLE: &str = "Top Movies";
 
@@ -112,6 +112,25 @@ fn extract_category_titles(payload: &serde_json::Value) -> Vec<String> {
     titles
 }
 
+/// The display title/year for a Details subject, read from whatever shape
+/// `selected_details` happens to be in (providers populate it differently)
+/// — same fallback chain `build_watch_history_item` uses.
+fn details_title_and_year(details: &serde_json::Value) -> Option<(String, String)> {
+    let raw_title = details.get("title").and_then(|t| t.as_str())?;
+    let title = crate::providers::moviebox::clean_moviebox_title(raw_title);
+    let year = details
+        .get("releaseDate")
+        .or_else(|| details.get("year"))
+        .or_else(|| details.get("releaseYear"))
+        .and_then(|y| y.as_str())
+        .unwrap_or("")
+        .split('-')
+        .next()
+        .unwrap_or("")
+        .to_string();
+    Some((title, year))
+}
+
 impl App {
     pub(super) async fn handle_shelves(&mut self, action: Action) -> Option<()> {
         match action {
@@ -144,6 +163,27 @@ impl App {
             }
             Action::FourKHdHubTopRatedFailed(request_id, error) => {
                 self.fail_fourkhdhub_category(request_id, error);
+            }
+            Action::SelectFourKHdHubTrending => {
+                self.select_fourkhdhub_trending();
+            }
+            Action::FourKHdHubTrendingReady(request_id, results) => {
+                // Same shape as Top Rated's result (a ranked, already-native
+                // `Vec<SearchResult>` ready to display) so the same apply
+                // logic covers both.
+                self.apply_fourkhdhub_top_rated(request_id, results);
+            }
+            Action::FourKHdHubTrendingFailed(request_id, error) => {
+                self.fail_fourkhdhub_category(request_id, error);
+            }
+            Action::ShowSimilarTitles => {
+                self.show_similar_titles();
+            }
+            Action::SimilarTitlesReady(request_id, results) => {
+                self.apply_similar_titles(request_id, results);
+            }
+            Action::SimilarTitlesFailed(request_id, error) => {
+                self.fail_similar_titles(request_id, error);
             }
             _ => return None,
         }
@@ -411,6 +451,105 @@ impl App {
         });
     }
 
+    /// Unlike Top Rated (a static all-time score), this reflects what's
+    /// actually popular on TMDb *this week*: pulls a page of the catalog,
+    /// keeps only titles that match something on TMDb's current trending
+    /// list, and orders by trending rank rather than by rating.
+    fn select_fourkhdhub_trending(&mut self) {
+        self.state.active_fourkhdhub_request = self.state.active_fourkhdhub_request.wrapping_add(1);
+        let request_id = self.state.active_fourkhdhub_request;
+
+        self.state.show_browse_popup = false;
+        self.state.browse_list_state.select(None);
+        self.state.active_screen = Screen::Home;
+        self.state.active_browse_preset = None;
+        self.state.active_addon_catalog = None;
+        self.state.active_homepage_category = Some("Trending".to_string());
+        self.state.is_homepage_mode = true;
+        self.state.is_loading = true;
+        self.state.search_query.clear();
+        self.state.search_error = None;
+        self.state.browse_metrics.clear();
+        self.state.search_results.clear();
+        self.state.search_list_state.select(None);
+
+        let Some(tmdb) = self.service.tmdb_client.clone() else {
+            self.action_sender
+                .send(Action::FourKHdHubTrendingFailed(
+                    request_id,
+                    "Trending needs a TMDB API key. Set MOVIEBOX_TMDB_API_KEY and restart."
+                        .to_string(),
+                ))
+                .ok();
+            return;
+        };
+
+        let service = self.service.clone();
+        let sender = self.action_sender.clone();
+        tokio::spawn(async move {
+            let trending_ids = tmdb.trending_ids("movie").await;
+            if trending_ids.is_empty() {
+                sender
+                    .send(Action::FourKHdHubTrendingFailed(
+                        request_id,
+                        "Could not reach TMDB's trending list.".to_string(),
+                    ))
+                    .ok();
+                return;
+            }
+            let trending_rank: std::collections::HashMap<u64, usize> = trending_ids
+                .iter()
+                .enumerate()
+                .map(|(rank, id)| (*id, rank))
+                .collect();
+
+            let mut candidates = Vec::new();
+            for page in 1..=2 {
+                match service.fourkhdhub_category("movies", page).await {
+                    Ok(payload) => {
+                        let subjects = payload
+                            .get("results")
+                            .and_then(|r| r.as_array())
+                            .and_then(|a| a.first())
+                            .and_then(|g| g.get("subjects"))
+                            .and_then(|s| s.as_array())
+                            .cloned()
+                            .unwrap_or_default();
+                        candidates.extend(subjects.iter().filter_map(|item| {
+                            shelf_subject_to_search_result(item, ProviderKind::FourKHdHub)
+                        }));
+                    }
+                    Err(error) => {
+                        if candidates.is_empty() {
+                            sender
+                                .send(Action::FourKHdHubTrendingFailed(request_id, error))
+                                .ok();
+                            return;
+                        }
+                        break;
+                    }
+                }
+            }
+
+            let mut ranked: Vec<(SearchResult, usize)> = Vec::new();
+            for item in candidates {
+                let Some(matched) = tmdb.find_match("movie", &item.title, &item.release_year).await
+                else {
+                    continue;
+                };
+                if let Some(&rank) = trending_rank.get(&matched.tmdb_id) {
+                    ranked.push((item, rank));
+                }
+            }
+            ranked.sort_by_key(|(_, rank)| *rank);
+
+            let results = ranked.into_iter().map(|(item, _)| item).collect();
+            sender
+                .send(Action::FourKHdHubTrendingReady(request_id, results))
+                .ok();
+        });
+    }
+
     fn apply_fourkhdhub_top_rated(&mut self, request_id: u64, results: Vec<SearchResult>) {
         if request_id != self.state.active_fourkhdhub_request {
             return;
@@ -427,6 +566,96 @@ impl App {
         if !self.state.search_results.is_empty() {
             self.prefetch_visible_posters();
         }
+    }
+
+    /// Fetches "More Like This" for whatever's on screen: resolves a TMDb
+    /// match for the current title, then asks TMDb what's similar. Picking
+    /// a result just runs a normal search for its title on the active
+    /// provider (reusing the existing search pipeline) rather than trying
+    /// to resolve it to a specific playable item ourselves — TMDb's catalog
+    /// and this app's providers are separate namespaces with no shared ID.
+    fn show_similar_titles(&mut self) {
+        if self.state.active_screen != Screen::Details {
+            return;
+        }
+        self.state.active_similar_titles_request =
+            self.state.active_similar_titles_request.wrapping_add(1);
+        let request_id = self.state.active_similar_titles_request;
+
+        self.state.similar_titles_popup = true;
+        self.state.similar_titles.clear();
+        self.state.similar_titles_list_state.select(None);
+        self.state.is_loading_similar_titles = true;
+
+        let Some(tmdb) = self.service.tmdb_client.clone() else {
+            self.state.is_loading_similar_titles = false;
+            self.state.similar_titles_popup = false;
+            self.state.notify(
+                NotificationKind::Error,
+                "More Like This unavailable",
+                "Needs a TMDB API key. Set MOVIEBOX_TMDB_API_KEY and restart.",
+            );
+            return;
+        };
+        let Some((title, year)) = self
+            .state
+            .selected_details
+            .as_ref()
+            .and_then(details_title_and_year)
+        else {
+            self.state.is_loading_similar_titles = false;
+            self.state.similar_titles_popup = false;
+            return;
+        };
+        let media_type = if self.state.available_seasons.is_empty() {
+            "movie"
+        } else {
+            "tv"
+        };
+
+        let sender = self.action_sender.clone();
+        tokio::spawn(async move {
+            let Some(matched) = tmdb.find_match(media_type, &title, &year).await else {
+                sender
+                    .send(Action::SimilarTitlesFailed(
+                        request_id,
+                        "No TMDB match found for this title.".to_string(),
+                    ))
+                    .ok();
+                return;
+            };
+            let similar = tmdb.similar(media_type, matched.tmdb_id).await;
+            sender
+                .send(Action::SimilarTitlesReady(request_id, similar))
+                .ok();
+        });
+    }
+
+    fn apply_similar_titles(&mut self, request_id: u64, results: Vec<crate::tmdb::TmdbMatch>) {
+        if request_id != self.state.active_similar_titles_request {
+            return;
+        }
+        self.state.is_loading_similar_titles = false;
+        if results.is_empty() {
+            self.state.similar_titles_popup = false;
+            self.state.notify(
+                NotificationKind::Info,
+                "More Like This",
+                "TMDB didn't return any similar titles.",
+            );
+            return;
+        }
+        self.state.similar_titles = results;
+        self.state.similar_titles_list_state.select(Some(0));
+    }
+
+    fn fail_similar_titles(&mut self, request_id: u64, error: String) {
+        if request_id != self.state.active_similar_titles_request {
+            return;
+        }
+        self.state.is_loading_similar_titles = false;
+        self.state.similar_titles_popup = false;
+        self.state.notify(NotificationKind::Error, "More Like This", error);
     }
 }
 
@@ -540,5 +769,29 @@ mod tests {
     fn test_shelf_subject_to_search_result_rejects_missing_id() {
         let item = serde_json::json!({ "title": "No ID" });
         assert!(shelf_subject_to_search_result(&item, ProviderKind::MovieBox).is_none());
+    }
+
+    #[test]
+    fn test_details_title_and_year_prefers_release_date() {
+        let details = serde_json::json!({
+            "title": "Dune [Hindi]",
+            "releaseDate": "2021-10-13",
+        });
+        let (title, year) = details_title_and_year(&details).unwrap();
+        assert_eq!(title, "Dune");
+        assert_eq!(year, "2021");
+    }
+
+    #[test]
+    fn test_details_title_and_year_falls_back_to_year_fields() {
+        let details = serde_json::json!({ "title": "Arrival", "releaseYear": "2016" });
+        let (_, year) = details_title_and_year(&details).unwrap();
+        assert_eq!(year, "2016");
+    }
+
+    #[test]
+    fn test_details_title_and_year_none_without_title() {
+        let details = serde_json::json!({ "releaseDate": "2021-10-13" });
+        assert!(details_title_and_year(&details).is_none());
     }
 }

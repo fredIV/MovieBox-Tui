@@ -55,7 +55,7 @@ impl App {
                 )
                 .len()
             } else if is_fourkhdhub {
-                1 + crate::providers::fourkhdhub::GENRE_CATEGORIES.len()
+                2 + crate::providers::fourkhdhub::GENRE_CATEGORIES.len()
             } else {
                 BrowsePreset::ALL.len() + self.state.homepage_categories.len()
             };
@@ -76,10 +76,14 @@ impl App {
                     } else if is_fourkhdhub {
                         if clicked_idx == 0 {
                             self.action_sender
+                                .send(Action::SelectFourKHdHubTrending)
+                                .ok();
+                        } else if clicked_idx == 1 {
+                            self.action_sender
                                 .send(Action::SelectFourKHdHubTopRated)
                                 .ok();
                         } else if let Some((_, slug)) = crate::providers::fourkhdhub::GENRE_CATEGORIES
-                            .get(clicked_idx - 1)
+                            .get(clicked_idx - 2)
                         {
                             self.action_sender
                                 .send(Action::SelectFourKHdHubCategory(slug.to_string()))
@@ -160,6 +164,26 @@ impl App {
                 None => {
                     self.state.subtitle_popup = false;
                     self.state.is_download_subtitle_popup = false;
+                }
+            }
+            return true;
+        }
+
+        if self.state.similar_titles_popup {
+            let count = if self.state.is_loading_similar_titles {
+                1
+            } else {
+                self.state.similar_titles.len().min(8)
+            };
+            match hit_test_centered_picker(area, col, row, 44, count, 36, 60) {
+                Some(Some(clicked_idx)) if !self.state.is_loading_similar_titles => {
+                    self.state.similar_titles_list_state.select(Some(clicked_idx));
+                    self.action_sender.send(Action::Submit).ok();
+                }
+                Some(_) => {}
+                None => {
+                    self.state.similar_titles_popup = false;
+                    self.state.similar_titles_list_state.select(None);
                 }
             }
             return true;

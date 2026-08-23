@@ -202,6 +202,11 @@ pub struct AppState {
     /// link: (subject_id, season, episode, resource_index, subtitle_url).
     /// Consumed the same way by `Action::DownloadFailed`.
     pub last_download_attempt: Option<(String, usize, usize, usize, Option<String>)>,
+    pub similar_titles_popup: bool,
+    pub similar_titles_list_state: ListState,
+    pub similar_titles: Vec<crate::tmdb::TmdbMatch>,
+    pub is_loading_similar_titles: bool,
+    pub active_similar_titles_request: u64,
     pub episode_watch: crate::episode_watch::EpisodeWatchState,
     pub new_episode_alerts: std::collections::HashMap<String, u64>,
 
@@ -365,6 +370,11 @@ impl Default for AppState {
             auto_retry_failed_source: true,
             last_playback_attempt: None,
             last_download_attempt: None,
+            similar_titles_popup: false,
+            similar_titles_list_state: ListState::default(),
+            similar_titles: Vec::new(),
+            is_loading_similar_titles: false,
+            active_similar_titles_request: 0,
             episode_watch: crate::episode_watch::EpisodeWatchState::new(),
             new_episode_alerts: std::collections::HashMap::new(),
 
@@ -480,6 +490,10 @@ impl AppState {
         self.pending_autoplay_resource_index = None;
         self.last_playback_attempt = None;
         self.last_download_attempt = None;
+        self.similar_titles_popup = false;
+        self.similar_titles.clear();
+        self.similar_titles_list_state.select(None);
+        self.is_loading_similar_titles = false;
         self.stream_error = None;
         self.available_seasons.clear();
         self.available_episode_numbers.clear();

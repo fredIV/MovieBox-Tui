@@ -476,6 +476,11 @@ impl App {
                     self.state.similar_titles_list_state.select(None);
                     return None;
                 }
+                if self.state.opensubtitles_popup {
+                    self.state.opensubtitles_popup = false;
+                    self.state.opensubtitles_list_state.select(None);
+                    return None;
+                }
                 if self.state.subtitle_popup || self.state.is_download_subtitle_popup {
                     self.state.subtitle_popup = false;
                     self.state.is_download_subtitle_popup = false;
@@ -628,6 +633,14 @@ impl App {
                         self.state.similar_titles_list_state.select(Some(next));
                     }
                     return None;
+                } else if self.state.opensubtitles_popup {
+                    let len = self.state.opensubtitles_results.len();
+                    if len > 0 {
+                        let current = self.state.opensubtitles_list_state.selected().unwrap_or(0);
+                        let next = if current == 0 { len - 1 } else { current - 1 };
+                        self.state.opensubtitles_list_state.select(Some(next));
+                    }
+                    return None;
                 }
                 match self.state.active_screen {
                     Screen::Home => {
@@ -759,6 +772,14 @@ impl App {
                         let current = self.state.similar_titles_list_state.selected().unwrap_or(0);
                         let next = if current + 1 >= len { 0 } else { current + 1 };
                         self.state.similar_titles_list_state.select(Some(next));
+                    }
+                    return None;
+                } else if self.state.opensubtitles_popup {
+                    let len = self.state.opensubtitles_results.len();
+                    if len > 0 {
+                        let current = self.state.opensubtitles_list_state.selected().unwrap_or(0);
+                        let next = if current + 1 >= len { 0 } else { current + 1 };
+                        self.state.opensubtitles_list_state.select(Some(next));
                     }
                     return None;
                 }
@@ -981,6 +1002,13 @@ impl App {
                             })
                             .ok();
                     }
+                    return None;
+                }
+                if self.state.opensubtitles_popup {
+                    self.state.opensubtitles_popup = false;
+                    let idx = self.state.opensubtitles_list_state.selected().unwrap_or(0);
+                    self.state.opensubtitles_list_state.select(None);
+                    self.resolve_opensubtitles_selection(idx);
                     return None;
                 }
                 if self.state.subtitle_popup {

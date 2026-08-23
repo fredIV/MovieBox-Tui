@@ -211,6 +211,18 @@ pub struct AppState {
     pub similar_titles: Vec<crate::tmdb::TmdbMatch>,
     pub is_loading_similar_titles: bool,
     pub active_similar_titles_request: u64,
+    pub opensubtitles_popup: bool,
+    pub opensubtitles_list_state: ListState,
+    pub opensubtitles_results: Vec<crate::opensubtitles::SubtitleResult>,
+    pub is_loading_opensubtitles: bool,
+    pub active_opensubtitles_request: u64,
+    /// A subtitle picked via the OpenSubtitles search, used on the next
+    /// playback launch whenever the provider's own flow didn't already
+    /// attach one (4KHDHub/BDIX/Addons never have their own subtitles
+    /// today; a MovieBox title with no captions falls back to this too).
+    /// Sticky across episodes/replays of the same title; cleared on
+    /// `clear_details_state` so it doesn't leak onto an unrelated title.
+    pub manual_subtitle_override: Option<String>,
     pub episode_watch: crate::episode_watch::EpisodeWatchState,
     pub new_episode_alerts: std::collections::HashMap<String, u64>,
 
@@ -383,6 +395,12 @@ impl Default for AppState {
             similar_titles: Vec::new(),
             is_loading_similar_titles: false,
             active_similar_titles_request: 0,
+            opensubtitles_popup: false,
+            opensubtitles_list_state: ListState::default(),
+            opensubtitles_results: Vec::new(),
+            is_loading_opensubtitles: false,
+            active_opensubtitles_request: 0,
+            manual_subtitle_override: None,
             episode_watch: crate::episode_watch::EpisodeWatchState::new(),
             new_episode_alerts: std::collections::HashMap::new(),
 
@@ -502,6 +520,11 @@ impl AppState {
         self.similar_titles.clear();
         self.similar_titles_list_state.select(None);
         self.is_loading_similar_titles = false;
+        self.opensubtitles_popup = false;
+        self.opensubtitles_results.clear();
+        self.opensubtitles_list_state.select(None);
+        self.is_loading_opensubtitles = false;
+        self.manual_subtitle_override = None;
         self.stream_error = None;
         self.available_seasons.clear();
         self.available_episode_numbers.clear();
@@ -631,6 +654,7 @@ pub enum AddonManagerRow {
     Header(&'static str),
     Addon(usize),
     AddUrl,
+    Curated(usize),
 }
 
 impl AppState {
@@ -660,6 +684,30 @@ impl AppState {
             rows.push(AddonManagerRow::Addon(index));
         }
         rows.push(AddonManagerRow::AddUrl);
+        rows.push(AddonManagerRow::Header("Quick Add"));
+        for index in 0..crate::providers::addons::models::CURATED_ADDONS.len() {
+            rows.push(AddonManagerRow::Curated(index));
+        }
         rows
+    }
+}
+
+#[cfg(test)]
+mod addon_manager_rows_tests {
+    use super::*;
+
+    #[test]
+    fn test_addon_manager_rows_layout_with_no_installed_addons() {
+        let state = AppState::default();
+        let rows = state.addon_manager_rows();
+        let curated_count = crate::providers::addons::models::CURATED_ADDONS.len();
+
+        assert_eq!(rows[0], AddonManagerRow::Header("Installed Addons"));
+        assert_eq!(rows[1], AddonManagerRow::AddUrl);
+        assert_eq!(rows[2], AddonManagerRow::Header("Quick Add"));
+        for i in 0..curated_count {
+            assert_eq!(rows[3 + i], AddonManagerRow::Curated(i));
+        }
+        assert_eq!(rows.len(), 3 + curated_count);
     }
 }

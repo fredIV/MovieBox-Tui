@@ -175,4 +175,9 @@ pub enum Action {
     SimilarTitlesReady(u64, Vec<crate::tmdb::TmdbMatch>),
     SimilarTitlesFailed(u64, String),
     UnifiedSearchReady(u64, Vec<crate::tui::state::SearchResult>),
+    ShowOpenSubtitlesSearch,
+    OpenSubtitlesSearchReady(u64, Vec<crate::opensubtitles::SubtitleResult>),
+    OpenSubtitlesSearchFailed(u64, String),
+    OpenSubtitlesLinkReady(String),
+    OpenSubtitlesLinkFailed(String),
 }

@@ -1261,6 +1261,31 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &mut AppState, theme: &Theme) 
         );
     }
 
+    if state.opensubtitles_popup {
+        let items: Vec<String> = if state.is_loading_opensubtitles {
+            vec!["Searching OpenSubtitles...".to_string()]
+        } else {
+            state
+                .opensubtitles_results
+                .iter()
+                .map(|r| format!("[{}] {}", r.language, r.release))
+                .collect()
+        };
+        crate::tui::overlay::picker(
+            frame,
+            area,
+            &items,
+            &mut state.opensubtitles_list_state,
+            crate::tui::overlay::PickerSpec {
+                title: "OpenSubtitles",
+                confirm_label: "Use",
+                minimum_width: 40,
+            },
+            theme,
+            state.basic_terminal,
+        );
+    }
+
     if state.show_season_download_confirm {
         let season_idx = state.selected_season;
         let eps_count = if season_idx > 0 && season_idx <= state.available_episode_numbers.len() {

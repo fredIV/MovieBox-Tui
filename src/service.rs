@@ -18,6 +18,7 @@ pub struct MovieBoxService {
     pub addon_client: crate::providers::addons::AddonClient,
     pub http_client: reqwest::Client,
     pub tmdb_client: Option<Arc<crate::tmdb::TmdbClient>>,
+    pub opensubtitles_client: Option<Arc<crate::opensubtitles::OpenSubtitlesClient>>,
 }
 
 impl Default for MovieBoxService {
@@ -41,6 +42,7 @@ impl MovieBoxService {
             addon_client: crate::providers::addons::AddonClient::new(),
             http_client,
             tmdb_client: crate::tmdb::TmdbClient::new().map(Arc::new),
+            opensubtitles_client: crate::opensubtitles::OpenSubtitlesClient::new().map(Arc::new),
         }
     }
 

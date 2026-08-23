@@ -115,7 +115,7 @@ fn extract_category_titles(payload: &serde_json::Value) -> Vec<String> {
 /// The display title/year for a Details subject, read from whatever shape
 /// `selected_details` happens to be in (providers populate it differently)
 /// — same fallback chain `build_watch_history_item` uses.
-fn details_title_and_year(details: &serde_json::Value) -> Option<(String, String)> {
+pub(super) fn details_title_and_year(details: &serde_json::Value) -> Option<(String, String)> {
     let raw_title = details.get("title").and_then(|t| t.as_str())?;
     let title = crate::providers::moviebox::clean_moviebox_title(raw_title);
     let year = details

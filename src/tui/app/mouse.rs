@@ -194,6 +194,26 @@ impl App {
             return true;
         }
 
+        if self.state.opensubtitles_popup {
+            let count = if self.state.is_loading_opensubtitles {
+                1
+            } else {
+                self.state.opensubtitles_results.len().min(8)
+            };
+            match hit_test_centered_picker(area, col, row, 44, count, 40, 60) {
+                Some(Some(clicked_idx)) if !self.state.is_loading_opensubtitles => {
+                    self.state.opensubtitles_list_state.select(Some(clicked_idx));
+                    self.action_sender.send(Action::Submit).ok();
+                }
+                Some(_) => {}
+                None => {
+                    self.state.opensubtitles_popup = false;
+                    self.state.opensubtitles_list_state.select(None);
+                }
+            }
+            return true;
+        }
+
         if self.state.show_season_download_confirm {
             let popup = crate::tui::overlay::centered(area, 40, 6, 36, 64);
             if popup.contains(ratatui::layout::Position::new(col, row)) {

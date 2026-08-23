@@ -716,6 +716,17 @@ impl App {
                             self.action_sender.send(Action::ToggleWatchlist).ok();
                         }
                     }
+                    KeyCode::Char('s') | KeyCode::Char('S') => {
+                        if !self.state.subtitle_popup
+                            && !self.state.player_picker_popup
+                            && !self.state.show_season_download_confirm
+                            && !self.state.show_episode_download_confirm
+                        {
+                            self.action_sender
+                                .send(Action::ShowOpenSubtitlesSearch)
+                                .ok();
+                        }
+                    }
 
                     KeyCode::Up => {
                         self.action_sender.send(Action::MoveUp).ok();

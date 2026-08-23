@@ -16,6 +16,7 @@ mod requests;
 mod run;
 mod search;
 mod shelves;
+mod subtitle_search;
 mod system;
 mod tv;
 mod unified_search;
@@ -292,6 +293,15 @@ impl App {
             }
             AddonManagerRow::AddUrl => {
                 self.action_sender.send(Action::AddonInputToggle(true)).ok();
+            }
+            AddonManagerRow::Curated(index) => {
+                if let Some((_, url)) =
+                    crate::providers::addons::models::CURATED_ADDONS.get(index)
+                {
+                    self.action_sender
+                        .send(Action::AddonAddManifest(url.to_string()))
+                        .ok();
+                }
             }
             AddonManagerRow::Header(_) => {}
         }

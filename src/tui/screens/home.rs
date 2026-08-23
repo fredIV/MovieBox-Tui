@@ -1533,11 +1533,13 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &mut AppState, theme: &Theme) 
         let addons_count = state.installed_addons.len();
         let total_rows = state.addon_manager_rows().len();
         let popup_width = 76u16.min(area.width.saturating_sub(4)).max(56);
+        let curated_count = crate::providers::addons::models::CURATED_ADDONS.len() as u16;
         let popup_height = if state.addon_input_active {
             7u16
         } else {
             (addons_count as u16)
-                .saturating_add(6)
+                .saturating_add(curated_count)
+                .saturating_add(8)
                 .min(area.height.saturating_sub(4))
                 .max(7)
         };
@@ -1637,6 +1639,7 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &mut AppState, theme: &Theme) 
             let sections = ratatui::layout::Layout::vertical([
                 ratatui::layout::Constraint::Min(1),
                 ratatui::layout::Constraint::Length(1),
+                ratatui::layout::Constraint::Length(curated_count + 1),
                 ratatui::layout::Constraint::Length(2),
             ])
             .split(inner_area);
@@ -1718,6 +1721,33 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &mut AppState, theme: &Theme) 
                 ratatui::text::Line::from(vec![ratatui::text::Span::raw(" "), add_button]);
             frame.render_widget(ratatui::widgets::Paragraph::new(button_line), sections[1]);
 
+            let mut curated_lines = vec![ratatui::text::Line::from(vec![
+                ratatui::text::Span::raw("   "),
+                ratatui::text::Span::styled("Quick Add", theme.muted),
+            ])];
+            for (index, (label, _)) in crate::providers::addons::models::CURATED_ADDONS
+                .iter()
+                .enumerate()
+            {
+                let row_idx = state.installed_addons.len() + 3 + index;
+                let is_selected = state.addon_manager_selected == row_idx;
+                let prefix = if is_selected {
+                    if state.basic_terminal { "> " } else { "▌ " }
+                } else {
+                    "  "
+                };
+                let style = if is_selected {
+                    theme.sapphire.add_modifier(ratatui::style::Modifier::BOLD)
+                } else {
+                    theme.text
+                };
+                curated_lines.push(ratatui::text::Line::from(vec![
+                    ratatui::text::Span::raw(" "),
+                    ratatui::text::Span::styled(format!("{prefix}[+] {label}"), style),
+                ]));
+            }
+            frame.render_widget(ratatui::widgets::Paragraph::new(curated_lines), sections[2]);
+
             let footer = ratatui::text::Line::from(vec![
                 crate::tui::overlay::key_hint("↑↓←→", "Move", theme),
                 ratatui::text::Span::raw("  "),
@@ -1736,7 +1766,7 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &mut AppState, theme: &Theme) 
                             .borders(ratatui::widgets::Borders::TOP)
                             .border_style(theme.muted),
                     ),
-                sections[2],
+                sections[3],
             );
         }
     }

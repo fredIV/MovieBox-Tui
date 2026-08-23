@@ -277,6 +277,14 @@ impl App {
                 self.handle_unified_search(action).await;
             }
 
+            Action::ShowOpenSubtitlesSearch
+            | Action::OpenSubtitlesSearchReady(..)
+            | Action::OpenSubtitlesSearchFailed(..)
+            | Action::OpenSubtitlesLinkReady(..)
+            | Action::OpenSubtitlesLinkFailed(..) => {
+                self.handle_subtitle_search(action).await;
+            }
+
             Action::DownloadStream(..)
             | Action::StartDownload(..)
             | Action::PromptDownloadEpisode

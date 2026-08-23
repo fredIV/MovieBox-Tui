@@ -132,6 +132,10 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
             Span::styled("Add / Remove Watchlist", theme.text),
         ]));
         help_text.push(Line::from(vec![
+            Span::styled("    [s]            ", theme.header),
+            Span::styled("Search OpenSubtitles (Details)", theme.text),
+        ]));
+        help_text.push(Line::from(vec![
             Span::styled("    /favorites     ", theme.header),
             Span::styled("Favorited Titles", theme.text),
         ]));
@@ -194,6 +198,10 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
         help_text.push(Line::from(vec![
             Span::styled("    [w]            ", theme.header),
             Span::styled("Add / Remove Watchlist", theme.text),
+        ]));
+        help_text.push(Line::from(vec![
+            Span::styled("    [s]            ", theme.header),
+            Span::styled("Search OpenSubtitles (Details)", theme.text),
         ]));
         help_text.push(Line::from(vec![
             Span::styled("    [d]            ", theme.header),

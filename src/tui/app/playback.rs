@@ -166,6 +166,12 @@ impl App {
         subtitle: Option<String>,
         headers: Vec<(String, String)>,
     ) {
+        // Only fills the gap when the provider's own flow didn't already
+        // attach a subtitle (4KHDHub/BDIX/Addons never do today; a MovieBox
+        // title with no captions falls back to this too) — an explicit
+        // pick from that flow still wins.
+        let subtitle = subtitle.or_else(|| self.state.manual_subtitle_override.clone());
+
         if !crate::tui::text::is_http_url(&link) {
             self.state.is_playing = false;
             self.state.is_resolving_playback = false;

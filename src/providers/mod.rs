@@ -8,28 +8,6 @@ pub mod tv;
 pub use tv as m3u;
 
 use models::{ProviderKind, Release};
-use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProviderCapabilities {
-    pub supports_search: bool,
-    pub supports_pagination: bool,
-    pub supports_series: bool,
-    pub supports_subtitles: bool,
-    pub supports_homepage: bool,
-}
-
-impl Default for ProviderCapabilities {
-    fn default() -> Self {
-        Self {
-            supports_search: true,
-            supports_pagination: false,
-            supports_series: true,
-            supports_subtitles: true,
-            supports_homepage: false,
-        }
-    }
-}
 
 #[derive(Debug, thiserror::Error, Clone)]
 pub enum ProviderError {
@@ -66,8 +44,6 @@ impl ProviderError {
 
 #[allow(async_fn_in_trait)]
 pub trait Provider: Send + Sync {
-    fn id(&self) -> ProviderKind;
-    fn capabilities(&self) -> ProviderCapabilities;
     async fn search(&self, query: &str, page: usize) -> Result<serde_json::Value, String>;
     async fn details(&self, id: &str) -> Result<serde_json::Value, String>;
 }

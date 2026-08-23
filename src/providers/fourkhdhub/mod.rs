@@ -5,8 +5,8 @@ mod parser;
 pub use client::{FourKHdHubClient, FourKHdHubError};
 pub use parser::{details_to_moviebox_json, releases_to_moviebox_json, search_to_moviebox_json};
 
-use crate::providers::models::{ProviderKind, Release};
-use crate::providers::{Provider, ProviderCapabilities, ReleaseProvider};
+use crate::providers::models::Release;
+use crate::providers::{Provider, ReleaseProvider};
 
 /// (display label, `/category/{slug}/` slug) pairs for 4KHDHub's own genre
 /// archive pages. The site has no catalog of categories to discover
@@ -35,20 +35,6 @@ pub const GENRE_CATEGORIES: &[(&str, &str)] = &[
 ];
 
 impl Provider for FourKHdHubClient {
-    fn id(&self) -> ProviderKind {
-        ProviderKind::FourKHdHub
-    }
-
-    fn capabilities(&self) -> ProviderCapabilities {
-        ProviderCapabilities {
-            supports_search: true,
-            supports_pagination: false,
-            supports_series: true,
-            supports_subtitles: true,
-            supports_homepage: true,
-        }
-    }
-
     async fn search(&self, query: &str, _page: usize) -> Result<serde_json::Value, String> {
         self.search(query)
             .await

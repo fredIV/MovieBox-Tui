@@ -852,11 +852,6 @@ impl App {
                 );
                 self.trigger_episode_fetch();
             }
-            Action::MarkWatched(item) => {
-                self.state.history.mark_watched(item);
-                let history = self.state.history.clone();
-                tokio::task::spawn_blocking(move || history.save());
-            }
             Action::UpdateProgress {
                 item,
                 progress,

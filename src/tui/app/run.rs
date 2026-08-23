@@ -236,7 +236,6 @@ impl App {
             | Action::LaunchMpv(..)
             | Action::LaunchPlayback(..)
             | Action::LaunchPlayer(..)
-            | Action::MarkWatched(..)
             | Action::UpdateProgress { .. }
             | Action::ReconcileHistory
             | Action::PlayerCrashed(..)

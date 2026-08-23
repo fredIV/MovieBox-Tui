@@ -10,12 +10,15 @@ pub struct Backup {
     pub exported_at: u64,
     pub favorites: crate::favorites::FavoritesManager,
     pub history: crate::history::HistoryManager,
+    #[serde(default)]
+    pub watchlist: crate::watchlist::WatchlistManager,
 }
 
 impl Backup {
     pub fn capture(
         favorites: &crate::favorites::FavoritesManager,
         history: &crate::history::HistoryManager,
+        watchlist: &crate::watchlist::WatchlistManager,
     ) -> Self {
         Self {
             version: 1,
@@ -25,6 +28,7 @@ impl Backup {
                 .as_secs(),
             favorites: favorites.clone(),
             history: history.clone(),
+            watchlist: watchlist.clone(),
         }
     }
 
@@ -92,8 +96,9 @@ mod tests {
         favorites.items.push(dummy_favorite("mb_1", "Dune"));
         let mut history = HistoryManager::default();
         history.recent.push(dummy_history_item("mb_2", "Arrival"));
+        let watchlist = crate::watchlist::WatchlistManager::default();
 
-        let backup = Backup::capture(&favorites, &history);
+        let backup = Backup::capture(&favorites, &history, &watchlist);
         backup.write_to(&path).unwrap();
 
         let loaded = Backup::read_from(&path).unwrap();
@@ -102,6 +107,20 @@ mod tests {
         assert_eq!(loaded.favorites.items[0].subject_id, "mb_1");
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_read_old_backup_without_watchlist_field_defaults_empty() {
+        // A backup exported before Watchlist existed has no "watchlist" key
+        // at all; it must load with an empty watchlist, not fail to parse.
+        let old_backup_json = r#"{
+            "version": 1,
+            "exported_at": 1700000000,
+            "favorites": { "items": [] },
+            "history": { "recent": [] }
+        }"#;
+        let loaded: Backup = serde_json::from_str(old_backup_json).unwrap();
+        assert!(loaded.watchlist.items.is_empty());
     }
 
     #[test]

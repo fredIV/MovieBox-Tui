@@ -591,6 +591,11 @@ impl App {
                         KeyCode::Char('*') if self.state.favorites_available() => {
                             self.action_sender.send(Action::ToggleFavorite).ok();
                         }
+                        KeyCode::Char('w') | KeyCode::Char('W')
+                            if self.state.watchlist_available() =>
+                        {
+                            self.action_sender.send(Action::ToggleWatchlist).ok();
+                        }
                         KeyCode::Char('d') | KeyCode::Char('D')
                             if self.state.continue_watching_focus =>
                         {
@@ -699,6 +704,16 @@ impl App {
                             && !self.state.show_episode_download_confirm
                         {
                             self.action_sender.send(Action::ShowSimilarTitles).ok();
+                        }
+                    }
+                    KeyCode::Char('w') | KeyCode::Char('W') => {
+                        if !self.state.subtitle_popup
+                            && !self.state.player_picker_popup
+                            && !self.state.show_season_download_confirm
+                            && !self.state.show_episode_download_confirm
+                            && self.state.watchlist_available()
+                        {
+                            self.action_sender.send(Action::ToggleWatchlist).ok();
                         }
                     }
 

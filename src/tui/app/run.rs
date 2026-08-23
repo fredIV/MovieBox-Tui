@@ -248,7 +248,9 @@ impl App {
             | Action::ShowFavorites
             | Action::OpenFavorite(..)
             | Action::CheckNewEpisodes
-            | Action::NewEpisodesChecked(..) => {
+            | Action::NewEpisodesChecked(..)
+            | Action::ToggleWatchlist
+            | Action::ShowWatchlist => {
                 self.handle_favorites(action).await;
             }
 
@@ -389,6 +391,9 @@ impl App {
 
         if self.state.show_help {
             crate::tui::screens::help::draw(frame, main_area, &self.state, &self.theme);
+        }
+        if self.state.show_stats {
+            crate::tui::screens::stats::draw(frame, main_area, &self.state, &self.theme);
         }
         if let Some(prog) = self.state.download_progress {
             if let Some(dl_area) = download_area {

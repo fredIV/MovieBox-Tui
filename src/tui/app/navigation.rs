@@ -489,6 +489,10 @@ impl App {
                     self.state.show_help = false;
                     return None;
                 }
+                if self.state.show_stats {
+                    self.state.show_stats = false;
+                    return None;
+                }
                 if self.state.show_browse_popup {
                     self.state.show_browse_popup = false;
                     self.state.browse_list_state.select(None);

@@ -209,6 +209,11 @@ impl App {
                     return None;
                 }
 
+                if lower_query == "/watchlist" && self.state.watchlist_available() {
+                    self.load_watchlist_virtual_list();
+                    return None;
+                }
+
                 if self.handle_search_command(&query, &lower_query).is_some() {
                     return None;
                 }

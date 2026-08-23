@@ -13,3 +13,4 @@ pub mod service;
 pub mod tmdb;
 pub mod tui;
 pub mod updater;
+pub mod watchlist;

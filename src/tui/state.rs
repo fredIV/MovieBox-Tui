@@ -108,6 +108,7 @@ pub struct AppState {
     pub image_cache: lru::LruCache<String, std::sync::Arc<image::DynamicImage>>,
 
     pub show_help: bool,
+    pub show_stats: bool,
     pub visible_items: usize,
 
     pub active_resource_request: u64,
@@ -184,6 +185,7 @@ pub struct AppState {
     pub addon_input_cursor: usize,
     pub history: crate::history::HistoryManager,
     pub favorites: crate::favorites::FavoritesManager,
+    pub watchlist: crate::watchlist::WatchlistManager,
     pub favorites_focus: bool,
     pub favorites_landing_state: ListState,
     pub continue_watching_focus: bool,
@@ -287,6 +289,7 @@ impl Default for AppState {
             poster_rows: 3,
             image_cache: lru::LruCache::new(cache_capacity(10)),
             show_help: false,
+            show_stats: false,
             visible_items: 10,
             active_resource_request: 0,
             active_search_request: 0,
@@ -360,6 +363,7 @@ impl Default for AppState {
             addon_input_cursor: 0,
             history: crate::history::HistoryManager::new(),
             favorites: crate::favorites::FavoritesManager::new(),
+            watchlist: crate::watchlist::WatchlistManager::new(),
             favorites_focus: false,
             favorites_landing_state: ListState::default(),
             continue_watching_focus: false,
@@ -513,6 +517,11 @@ impl AppState {
 
     pub fn favorites_landing_visible(&self) -> bool {
         self.favorites_available() && !self.favorites.items.is_empty()
+    }
+
+    pub fn watchlist_available(&self) -> bool {
+        (self.streaming_enabled && !self.is_tv_mode && !self.is_addon_mode)
+            || (self.addons_enabled && self.is_addon_mode)
     }
 
     /// Up to 5 most-recently-favorited titles, newest first. This is the

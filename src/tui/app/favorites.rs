@@ -31,6 +31,12 @@ impl App {
             Action::NewEpisodesChecked(results) => {
                 self.apply_new_episode_results(results);
             }
+            Action::ToggleWatchlist => {
+                self.toggle_current_watchlist();
+            }
+            Action::ShowWatchlist => {
+                self.load_watchlist_virtual_list();
+            }
             _ => return None,
         }
         None
@@ -310,6 +316,154 @@ impl App {
                 let provider = ProviderKind::parse(&item.provider).unwrap_or_else(|| {
                     log::warn!(
                         "unknown favorites provider '{}'; defaulting to MovieBox",
+                        item.provider
+                    );
+                    ProviderKind::MovieBox
+                });
+                self.state.search_results.push(SearchResult {
+                    id: item.subject_id.clone(),
+                    title: item.title.clone(),
+                    stype: item.stype,
+                    release_year: item.release_year.clone(),
+                    cover_url: item.cover_url.clone(),
+                    season: 0,
+                    episode: 0,
+                    provider,
+                });
+            }
+
+            self.state.search_list_state.select(Some(0));
+            self.prefetch_visible_posters();
+        }
+    }
+
+    /// Watchlist has no landing-section focus mode like Favorites does —
+    /// just Details, or whatever's currently selected in a results list.
+    fn current_watchlist_candidate(&self) -> Option<crate::watchlist::WatchlistItem> {
+        match self.state.active_screen {
+            Screen::Details => {
+                let subject_id = self.state.active_subject_id.clone()?;
+                let details = self.state.selected_details.as_ref()?;
+                let provider = self.current_subject_provider().cache_key().to_string();
+                let raw_title = details
+                    .get("title")
+                    .or_else(|| details.get("name"))
+                    .and_then(|t| t.as_str())
+                    .unwrap_or_default();
+                let title = crate::providers::moviebox::clean_moviebox_title(raw_title);
+                let stype = crate::tui::state::stype(details);
+                let release_year = details
+                    .get("releaseDate")
+                    .or_else(|| details.get("year"))
+                    .or_else(|| details.get("releaseInfo"))
+                    .and_then(|y| y.as_str())
+                    .unwrap_or_default()
+                    .to_string();
+                let cover_url = details
+                    .get("cover")
+                    .and_then(|c| c.get("url"))
+                    .and_then(|u| u.as_str())
+                    .map(|s| s.to_string());
+                Some(crate::watchlist::WatchlistItem {
+                    provider,
+                    subject_id,
+                    title,
+                    cover_url,
+                    stype,
+                    release_year,
+                    added_at: now_secs(),
+                })
+            }
+            Screen::Home => {
+                let idx = self.state.search_list_state.selected()?;
+                let res = self.state.search_results.get(idx)?;
+                if res.stype == 3 {
+                    return None;
+                }
+                Some(crate::watchlist::WatchlistItem {
+                    provider: res.provider.cache_key().to_string(),
+                    subject_id: res.id.clone(),
+                    title: res.title.clone(),
+                    cover_url: res.cover_url.clone(),
+                    stype: res.stype,
+                    release_year: res.release_year.clone(),
+                    added_at: now_secs(),
+                })
+            }
+        }
+    }
+
+    fn toggle_current_watchlist(&mut self) {
+        if !self.state.watchlist_available() {
+            return;
+        }
+        let Some(candidate) = self.current_watchlist_candidate() else {
+            return;
+        };
+        let title = candidate.title.clone();
+        let now_added = self.state.watchlist.toggle(candidate);
+
+        if self
+            .state
+            .search_query
+            .trim()
+            .eq_ignore_ascii_case("/watchlist")
+        {
+            self.load_watchlist_virtual_list();
+        }
+
+        self.state.notify(
+            if now_added {
+                NotificationKind::Success
+            } else {
+                NotificationKind::Info
+            },
+            "Watchlist",
+            if now_added {
+                format!("Added \"{title}\" to your Watchlist.")
+            } else {
+                format!("Removed \"{title}\" from your Watchlist.")
+            },
+        );
+    }
+
+    pub(super) fn load_watchlist_virtual_list(&mut self) {
+        self.state.input_mode = InputMode::Normal;
+        self.state.is_loading = false;
+        self.state.is_homepage_mode = false;
+        self.state.active_browse_preset = None;
+        self.state.browse_metrics.clear();
+        self.state.active_screen = Screen::Home;
+        self.state.active_subject_id = None;
+        self.state.active_preview_request = self.state.active_preview_request.wrapping_add(1);
+        self.state.search_results.clear();
+        self.state.search_error = None;
+        self.state.search_preview = None;
+        self.state.preview_loading = false;
+        self.state.poster_image = None;
+        self.state.poster_protocol = None;
+        self.state.failed_posters.clear();
+        self.state.in_flight_posters.clear();
+        self.state.search_list_state.select(None);
+        self.state.search_suggestions.clear();
+        self.state.suggest_index = None;
+        self.state.favorites_focus = false;
+
+        self.state.search_query = "/watchlist".to_string();
+        let mut items = self.state.watchlist.items.clone();
+        if items.is_empty() {
+            self.state.notify(
+                NotificationKind::Info,
+                "Watchlist",
+                "Your watchlist is empty. Add a title with w to add one.",
+            );
+        } else {
+            items.sort_by_key(|item| std::cmp::Reverse(item.added_at));
+
+            for item in items {
+                let provider = ProviderKind::parse(&item.provider).unwrap_or_else(|| {
+                    log::warn!(
+                        "unknown watchlist provider '{}'; defaulting to MovieBox",
                         item.provider
                     );
                     ProviderKind::MovieBox

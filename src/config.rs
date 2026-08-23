@@ -111,6 +111,10 @@ pub fn favorites_path() -> Option<PathBuf> {
     data_dir().map(|dir| dir.join("favorites.json"))
 }
 
+pub fn watchlist_path() -> Option<PathBuf> {
+    data_dir().map(|dir| dir.join("watchlist.json"))
+}
+
 pub fn episode_watch_path() -> Option<PathBuf> {
     data_dir().map(|dir| dir.join("episode_watch.json"))
 }

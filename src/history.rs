@@ -126,6 +126,87 @@ impl WatchHistoryItem {
     }
 }
 
+/// Read-only summary for the Stats screen, computed purely from whatever's
+/// currently in `HistoryManager.recent` — which is capped at 100 entries, so
+/// this reflects recent activity, not a complete lifetime record.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WatchStats {
+    pub total_watch_seconds: u64,
+    pub completed_count: usize,
+    pub in_progress_count: usize,
+    /// (provider label, count), sorted most-watched first.
+    pub provider_counts: Vec<(String, usize)>,
+    /// (title, duration_seconds) of the longest completed watch.
+    pub longest_watch: Option<(String, u64)>,
+}
+
+pub fn compute_watch_stats(items: &[WatchHistoryItem]) -> WatchStats {
+    let total_watch_seconds = items.iter().map(|i| i.progress_seconds).sum();
+    let completed_count = items.iter().filter(|i| i.completed).count();
+    let in_progress_count = items.iter().filter(|i| i.is_in_progress()).count();
+
+    let mut provider_totals: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::new();
+    for item in items {
+        let label = crate::providers::models::ProviderKind::parse(&item.provider)
+            .map(|p| p.label().to_string())
+            .unwrap_or_else(|| item.provider.clone());
+        *provider_totals.entry(label).or_insert(0) += 1;
+    }
+    let mut provider_counts: Vec<(String, usize)> = provider_totals.into_iter().collect();
+    provider_counts.sort_by(|(a_label, a_count), (b_label, b_count)| {
+        b_count.cmp(a_count).then_with(|| a_label.cmp(b_label))
+    });
+
+    let longest_watch = items
+        .iter()
+        .filter(|i| i.completed)
+        .filter_map(|i| i.duration_seconds.map(|d| (i.title.clone(), d)))
+        .max_by_key(|(_, d)| *d);
+
+    WatchStats {
+        total_watch_seconds,
+        completed_count,
+        in_progress_count,
+        provider_counts,
+        longest_watch,
+    }
+}
+
+fn csv_escape(value: &str) -> String {
+    if value.contains(',') || value.contains('"') || value.contains('\n') {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_string()
+    }
+}
+
+/// Renders watch history as CSV for a human-readable archive, distinct from
+/// `Backup`'s JSON snapshot (a technical restore format, not meant to be
+/// opened or read elsewhere).
+pub fn history_to_csv(items: &[WatchHistoryItem]) -> String {
+    let mut csv = String::from(
+        "Title,Year,Type,Season,Episode,Provider,Completed,Progress Seconds,Duration Seconds,Watched At (Unix)\n",
+    );
+    for item in items {
+        let type_label = if item.stype == 2 { "Series" } else { "Movie" };
+        csv.push_str(&format!(
+            "{},{},{},{},{},{},{},{},{},{}\n",
+            csv_escape(&item.title),
+            csv_escape(&item.release_year),
+            type_label,
+            item.season,
+            item.episode,
+            csv_escape(&item.provider),
+            item.completed,
+            item.progress_seconds,
+            item.duration_seconds.unwrap_or(0),
+            item.timestamp,
+        ));
+    }
+    csv
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PendingPlaybackState {
     pub provider: String,
@@ -711,5 +792,94 @@ mod tests {
         assert!(!state_file.exists());
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_compute_watch_stats_sums_progress_and_counts_by_state() {
+        let mut watched = dummy_item("moviebox", "mb_1", "Dune", 1, "2021", 0, 0);
+        watched.completed = true;
+        watched.progress_seconds = 3600;
+        watched.duration_seconds = Some(3600);
+
+        let mut in_progress = dummy_item("moviebox", "mb_2", "Arrival", 1, "2016", 0, 0);
+        in_progress.completed = false;
+        in_progress.progress_seconds = 1800;
+        in_progress.duration_seconds = Some(7200);
+
+        let stats = compute_watch_stats(&[watched, in_progress]);
+        assert_eq!(stats.total_watch_seconds, 5400);
+        assert_eq!(stats.completed_count, 1);
+        assert_eq!(stats.in_progress_count, 1);
+    }
+
+    #[test]
+    fn test_compute_watch_stats_provider_counts_sorted_desc() {
+        let a = dummy_item("moviebox", "mb_1", "A", 1, "2021", 0, 0);
+        let b = dummy_item("moviebox", "mb_2", "B", 1, "2021", 0, 0);
+        let c = dummy_item("fourkhdhub", "fk_1", "C", 1, "2021", 0, 0);
+
+        let stats = compute_watch_stats(&[a, b, c]);
+        assert_eq!(stats.provider_counts[0], ("MovieBox".to_string(), 2));
+        assert_eq!(stats.provider_counts[1], ("4KHDHub".to_string(), 1));
+    }
+
+    #[test]
+    fn test_compute_watch_stats_longest_watch_among_completed_only() {
+        let mut short_completed = dummy_item("moviebox", "mb_1", "Short", 1, "2021", 0, 0);
+        short_completed.completed = true;
+        short_completed.duration_seconds = Some(1800);
+
+        let mut long_in_progress = dummy_item("moviebox", "mb_2", "LongUnfinished", 1, "2021", 0, 0);
+        long_in_progress.completed = false;
+        long_in_progress.duration_seconds = Some(10800);
+
+        let mut long_completed = dummy_item("moviebox", "mb_3", "LongFinished", 1, "2021", 0, 0);
+        long_completed.completed = true;
+        long_completed.duration_seconds = Some(7200);
+
+        let stats = compute_watch_stats(&[short_completed, long_in_progress, long_completed]);
+        assert_eq!(
+            stats.longest_watch,
+            Some(("LongFinished".to_string(), 7200))
+        );
+    }
+
+    #[test]
+    fn test_history_to_csv_header_and_row() {
+        let item = dummy_item("moviebox", "mb_1", "Dune", 1, "2021", 0, 0);
+        let csv = history_to_csv(&[item]);
+        let mut lines = csv.lines();
+        assert_eq!(
+            lines.next().unwrap(),
+            "Title,Year,Type,Season,Episode,Provider,Completed,Progress Seconds,Duration Seconds,Watched At (Unix)"
+        );
+        assert_eq!(
+            lines.next().unwrap(),
+            "Dune,2021,Movie,0,0,moviebox,false,1800,3600,1000"
+        );
+    }
+
+    #[test]
+    fn test_history_to_csv_escapes_commas_and_quotes_in_title() {
+        let item = dummy_item("moviebox", "mb_1", "Dune: Part Two, \"Extended\"", 1, "2021", 0, 0);
+        let csv = history_to_csv(&[item]);
+        assert!(csv.contains("\"Dune: Part Two, \"\"Extended\"\"\""));
+    }
+
+    #[test]
+    fn test_history_to_csv_series_type_label() {
+        let item = dummy_item("moviebox", "mb_1", "Breaking Bad", 2, "2008", 1, 3);
+        let csv = history_to_csv(&[item]);
+        assert!(csv.lines().nth(1).unwrap().contains(",Series,1,3,"));
+    }
+
+    #[test]
+    fn test_compute_watch_stats_empty_input() {
+        let stats = compute_watch_stats(&[]);
+        assert_eq!(stats.total_watch_seconds, 0);
+        assert_eq!(stats.completed_count, 0);
+        assert_eq!(stats.in_progress_count, 0);
+        assert!(stats.provider_counts.is_empty());
+        assert!(stats.longest_watch.is_none());
     }
 }

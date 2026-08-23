@@ -128,8 +128,16 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
             Span::styled("More Like This (Details)", theme.text),
         ]));
         help_text.push(Line::from(vec![
+            Span::styled("    [w]            ", theme.header),
+            Span::styled("Add / Remove Watchlist", theme.text),
+        ]));
+        help_text.push(Line::from(vec![
             Span::styled("    /favorites     ", theme.header),
             Span::styled("Favorited Titles", theme.text),
+        ]));
+        help_text.push(Line::from(vec![
+            Span::styled("    /watchlist     ", theme.header),
+            Span::styled("Watchlist Titles", theme.text),
         ]));
         help_text.push(Line::from(vec![
             Span::styled("    /browse        ", theme.header),
@@ -184,6 +192,10 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
             Span::styled("More Like This (Details)", theme.text),
         ]));
         help_text.push(Line::from(vec![
+            Span::styled("    [w]            ", theme.header),
+            Span::styled("Add / Remove Watchlist", theme.text),
+        ]));
+        help_text.push(Line::from(vec![
             Span::styled("    [d]            ", theme.header),
             Span::styled("Remove from Continue Watching", theme.text),
         ]));
@@ -198,6 +210,10 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
         help_text.push(Line::from(vec![
             Span::styled("    /favorites     ", theme.header),
             Span::styled("Favorited Titles", theme.text),
+        ]));
+        help_text.push(Line::from(vec![
+            Span::styled("    /watchlist     ", theme.header),
+            Span::styled("Watchlist Titles", theme.text),
         ]));
         help_text.push(Line::from(vec![
             Span::styled("    [r]            ", theme.header),
@@ -240,8 +256,16 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
         Span::styled("Toggle Auto-Retry On Source Failure", theme.text),
     ]));
     help_text.push(Line::from(vec![
+        Span::styled("    /stats         ", theme.header),
+        Span::styled("Watch Stats Summary", theme.text),
+    ]));
+    help_text.push(Line::from(vec![
         Span::styled("    /export        ", theme.header),
         Span::styled("Back Up Favorites & History", theme.text),
+    ]));
+    help_text.push(Line::from(vec![
+        Span::styled("    /export-history", theme.header),
+        Span::styled("Export Watch History as CSV", theme.text),
     ]));
     help_text.push(Line::from(vec![
         Span::styled("    /import        ", theme.header),

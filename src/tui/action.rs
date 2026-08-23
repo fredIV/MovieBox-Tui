@@ -146,6 +146,8 @@ pub enum Action {
     ToggleFavorite,
     ShowFavorites,
     OpenFavorite(usize),
+    ToggleWatchlist,
+    ShowWatchlist,
     OpenContinueWatching(usize),
     RemoveContinueWatching,
     PlayNextEpisode {

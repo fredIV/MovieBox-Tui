@@ -144,6 +144,10 @@ impl App {
                 self.handle_export(raw_arg);
                 Some(true)
             }
+            crate::tui::commands::ParsedCommand::ExportHistory(raw_arg) => {
+                self.handle_export_history(raw_arg);
+                Some(true)
+            }
             crate::tui::commands::ParsedCommand::Import(raw_arg) => {
                 self.handle_import(raw_arg);
                 Some(true)
@@ -245,6 +249,21 @@ impl App {
                     None
                 }
             }
+            crate::tui::commands::ParsedCommand::Stats => {
+                self.state.search_query.clear();
+                self.state.input_mode = InputMode::Normal;
+                if current_mode == crate::tui::state::AppMode::Tv {
+                    self.state.notify(
+                        NotificationKind::Info,
+                        "TV Mode",
+                        format!("Command /stats is available in Streaming Mode ({ctrl_s}) or Addon Mode ({ctrl_a})."),
+                    );
+                } else {
+                    self.state.show_help = false;
+                    self.state.show_stats = true;
+                }
+                Some(true)
+            }
             crate::tui::commands::ParsedCommand::Favorites => {
                 if current_mode == crate::tui::state::AppMode::Tv {
                     self.state.search_query.clear();
@@ -253,6 +272,20 @@ impl App {
                         NotificationKind::Info,
                         "TV Mode",
                         format!("Command /favorites is available in Streaming Mode ({ctrl_s}) or Addon Mode ({ctrl_a})."),
+                    );
+                    Some(true)
+                } else {
+                    None
+                }
+            }
+            crate::tui::commands::ParsedCommand::Watchlist => {
+                if current_mode == crate::tui::state::AppMode::Tv {
+                    self.state.search_query.clear();
+                    self.state.input_mode = InputMode::Normal;
+                    self.state.notify(
+                        NotificationKind::Info,
+                        "TV Mode",
+                        format!("Command /watchlist is available in Streaming Mode ({ctrl_s}) or Addon Mode ({ctrl_a})."),
                     );
                     Some(true)
                 } else {

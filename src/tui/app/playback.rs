@@ -15,13 +15,16 @@ fn should_autoplay(completed: bool, was_replaced: bool, exited_cleanly: bool) ->
 }
 
 /// True when a player exit deserves a warning log even though it's outside
-/// the narrow startup-crash window (see `PlayerCrashed` handling below): a
-/// non-zero exit that wasn't us deliberately killing it to hand off to a
-/// newer playback request. Covers e.g. VLC dying mid-scrub well into a
-/// network stream, which previously exited this branch silently with its
-/// stderr captured but never surfaced anywhere.
-fn should_log_unexpected_exit(was_replaced: bool, exit_success: bool) -> bool {
-    !was_replaced && !exit_success
+/// the narrow startup-crash window (see `PlayerCrashed` handling below):
+/// either a non-zero exit, or a *clean* exit that still printed something to
+/// stderr. The latter matters because `--play-and-exit` can make VLC quit
+/// with status 0 even after an unrecoverable input error (e.g. a dropped
+/// HTTP connection mid-scrub) — that used to look identical to the user
+/// just closing the window normally and left no trace anywhere. Excludes a
+/// deliberate replace-kill either way, since that's expected to exit
+/// non-cleanly (or print shutdown noise) as a matter of course.
+fn should_log_unexpected_exit(was_replaced: bool, exit_success: bool, stderr_is_empty: bool) -> bool {
+    !was_replaced && (!exit_success || !stderr_is_empty)
 }
 
 impl App {
@@ -416,7 +419,11 @@ impl App {
                                 ))
                                 .ok();
                         } else {
-                            if should_log_unexpected_exit(was_replaced, status.success()) {
+                            if should_log_unexpected_exit(
+                                was_replaced,
+                                status.success(),
+                                clean_error.is_empty(),
+                            ) {
                                 log::warn!(
                                     "player {:?} exited with status {:?} after {}s: {}",
                                     kind,
@@ -1027,18 +1034,30 @@ mod tests {
     fn test_should_log_unexpected_exit_on_late_crash() {
         // A crash outside the 3-second startup window (e.g. mid-scrub)
         // used to fall through this branch with no logging at all.
-        assert!(should_log_unexpected_exit(false, false));
+        assert!(should_log_unexpected_exit(false, false, true));
     }
 
     #[test]
-    fn test_should_log_unexpected_exit_false_on_clean_exit() {
-        assert!(!should_log_unexpected_exit(false, true));
+    fn test_should_log_unexpected_exit_false_on_truly_clean_exit() {
+        // Clean exit, no stderr output: the user just closed the player
+        // normally, nothing to flag.
+        assert!(!should_log_unexpected_exit(false, true, true));
+    }
+
+    #[test]
+    fn test_should_log_unexpected_exit_on_clean_exit_with_stderr() {
+        // --play-and-exit can make VLC quit with status 0 even after an
+        // unrecoverable input error (e.g. a dropped connection mid-scrub).
+        // That printed something to stderr despite the "successful" exit
+        // code, which is exactly the case this used to miss entirely.
+        assert!(should_log_unexpected_exit(false, true, false));
     }
 
     #[test]
     fn test_should_log_unexpected_exit_false_when_replaced() {
-        // A deliberate kill-to-hand-off also exits non-zero; that's
-        // expected, not a crash worth logging.
-        assert!(!should_log_unexpected_exit(true, false));
+        // A deliberate kill-to-hand-off can exit non-zero or print
+        // shutdown noise to stderr; neither is worth logging.
+        assert!(!should_log_unexpected_exit(true, false, true));
+        assert!(!should_log_unexpected_exit(true, true, false));
     }
 }

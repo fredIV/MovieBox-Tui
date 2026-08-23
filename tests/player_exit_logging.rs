@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
-fn should_log_unexpected_exit(was_replaced: bool, exit_success: bool) -> bool {
-    !was_replaced && !exit_success
+fn should_log_unexpected_exit(was_replaced: bool, exit_success: bool, stderr_is_empty: bool) -> bool {
+    !was_replaced && (!exit_success || !stderr_is_empty)
 }
 
 fn slow_failing_command() -> Command {
@@ -25,6 +25,20 @@ fn slow_failing_command() -> Command {
     } else {
         let mut cmd = Command::new("sh");
         cmd.args(["-c", "sleep 4; echo boom >&2; exit 7"]);
+        cmd
+    }
+}
+
+/// Simulates VLC's `--play-and-exit` behavior on an unrecoverable input
+/// error: exits 0 (success) but still prints a diagnostic to stderr.
+fn clean_exit_with_stderr_command() -> Command {
+    if cfg!(windows) {
+        let mut cmd = Command::new("cmd");
+        cmd.args(["/c", "echo main error: input dropped 1>&2 & exit /b 0"]);
+        cmd
+    } else {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "echo 'main error: input dropped' >&2; exit 0"]);
         cmd
     }
 }
@@ -50,8 +64,32 @@ async fn test_late_nonzero_exit_is_captured_past_the_startup_window() {
     // well outside the 3-second startup-crash detection window.
     assert!(start.elapsed() >= Duration::from_secs(3));
     assert!(!status.success());
-    assert!(should_log_unexpected_exit(false, status.success()));
+    assert!(should_log_unexpected_exit(false, status.success(), error_output.trim().is_empty()));
     assert!(error_output.trim().contains("boom"));
+}
+
+#[tokio::test]
+async fn test_clean_exit_with_stderr_output_is_still_flagged() {
+    let mut command = clean_exit_with_stderr_command();
+    command.stdin(std::process::Stdio::null());
+    command.stdout(std::process::Stdio::null());
+    command.stderr(std::process::Stdio::piped());
+
+    let mut child = command.spawn().expect("failed to spawn simulated player");
+    let mut stderr = child.stderr.take().expect("stderr should be piped");
+    let mut error_output = String::new();
+    stderr
+        .read_to_string(&mut error_output)
+        .await
+        .expect("failed to read simulated player stderr");
+    let status = child.wait().await.expect("simulated player wait failed");
+
+    // This is the scenario the fix targets: a "successful" exit that still
+    // printed an error, which used to be indistinguishable from the user
+    // just closing the player normally.
+    assert!(status.success());
+    assert!(!error_output.trim().is_empty());
+    assert!(should_log_unexpected_exit(false, status.success(), error_output.trim().is_empty()));
 }
 
 #[test]

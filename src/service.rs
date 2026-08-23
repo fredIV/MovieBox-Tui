@@ -331,12 +331,14 @@ impl MovieBoxService {
             .await
             .map_err(|e| format!("Failed to read subtitle bytes: {e}"))?;
 
-        let extension = url
-            .rsplit('.')
-            .next()
-            .map(|e| e.to_ascii_lowercase())
-            .filter(|e| matches!(e.as_str(), "srt" | "vtt" | "ass" | "ssa" | "sub"))
-            .unwrap_or_else(|| "srt".to_string());
+        if !looks_like_subtitle_content(&bytes) {
+            return Err(
+                "Subtitle link returned something other than a subtitle (likely expired)"
+                    .to_string(),
+            );
+        }
+
+        let extension = subtitle_extension_from_url(url);
 
         let base_dir = resolve_subtitle_dir();
         let _ = std::fs::create_dir_all(&base_dir);
@@ -357,6 +359,45 @@ impl MovieBoxService {
 
         Ok(path)
     }
+}
+
+/// Strips the query string/fragment before reading the extension — signed
+/// CDN URLs (the norm for subtitle hosting) carry a token after the real
+/// extension (e.g. "movie.vtt?Expires=..."), and reading the extension from
+/// the raw URL grabs that whole tail instead of "vtt", so it always fell
+/// through to the "srt" default regardless of the file's real format.
+fn subtitle_extension_from_url(url: &str) -> String {
+    url.split(['?', '#'])
+        .next()
+        .unwrap_or(url)
+        .rsplit('.')
+        .next()
+        .map(|e| e.to_ascii_lowercase())
+        .filter(|e| matches!(e.as_str(), "srt" | "vtt" | "ass" | "ssa" | "sub"))
+        .unwrap_or_else(|| "srt".to_string())
+}
+
+/// Rejects HTML/JSON error pages masquerading as subtitle files — the
+/// usual shape of a signed CDN URL that's expired or invalid, which
+/// otherwise gets happily saved to disk with a plausible-looking extension
+/// and handed to the player, which then fails with a confusing "Unidentified
+/// codec" error instead of the graceful "subtitles unavailable" fallback
+/// this app already has for a request that fails outright.
+fn looks_like_subtitle_content(bytes: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(bytes);
+    let trimmed = text.trim_start_matches('\u{feff}').trim_start();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let lower_start = trimmed.chars().take(256).collect::<String>().to_ascii_lowercase();
+    if lower_start.starts_with("<!doctype")
+        || lower_start.starts_with("<html")
+        || trimmed.starts_with('{')
+        || trimmed.starts_with('[')
+    {
+        return false;
+    }
+    true
 }
 
 pub async fn decode_poster(bytes: Vec<u8>) -> Option<Arc<image::DynamicImage>> {
@@ -572,6 +613,59 @@ pub fn resolve_download_dir(custom_dir: Option<&Path>) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_subtitle_extension_from_url_strips_signed_query_string() {
+        let url = "https://cdn.example.com/path/movie.vtt?Expires=1735689600&Signature=abc.def";
+        assert_eq!(subtitle_extension_from_url(url), "vtt");
+    }
+
+    #[test]
+    fn test_subtitle_extension_from_url_strips_fragment() {
+        let url = "https://cdn.example.com/movie.srt#t=10";
+        assert_eq!(subtitle_extension_from_url(url), "srt");
+    }
+
+    #[test]
+    fn test_subtitle_extension_from_url_defaults_to_srt_when_unrecognized() {
+        let url = "https://cdn.example.com/caption?id=abc123";
+        assert_eq!(subtitle_extension_from_url(url), "srt");
+    }
+
+    #[test]
+    fn test_looks_like_subtitle_content_accepts_srt() {
+        let srt = "1\n00:00:01,000 --> 00:00:04,000\nHello there\n";
+        assert!(looks_like_subtitle_content(srt.as_bytes()));
+    }
+
+    #[test]
+    fn test_looks_like_subtitle_content_accepts_vtt() {
+        let vtt = "WEBVTT\n\n00:00:01.000 --> 00:00:04.000\nHello there\n";
+        assert!(looks_like_subtitle_content(vtt.as_bytes()));
+    }
+
+    #[test]
+    fn test_looks_like_subtitle_content_rejects_html_error_page() {
+        let html = "<!DOCTYPE html><html><body>Link expired</body></html>";
+        assert!(!looks_like_subtitle_content(html.as_bytes()));
+    }
+
+    #[test]
+    fn test_looks_like_subtitle_content_rejects_json_error_body() {
+        let json = r#"{"error": "signature expired"}"#;
+        assert!(!looks_like_subtitle_content(json.as_bytes()));
+    }
+
+    #[test]
+    fn test_looks_like_subtitle_content_rejects_empty() {
+        assert!(!looks_like_subtitle_content(b""));
+    }
+
+    #[test]
+    fn test_looks_like_subtitle_content_tolerates_bom_and_leading_whitespace() {
+        let with_bom = "\u{feff}  \nWEBVTT\n\n00:00:01.000 --> 00:00:04.000\nHi\n";
+        assert!(looks_like_subtitle_content(with_bom.as_bytes()));
+    }
 
     #[test]
     fn test_total_episode_count_sums_all_seasons() {

@@ -375,6 +375,12 @@ fn vlc_command(
     // buffer costs nothing for local playback and gives remote sources more
     // room to recover from a slow reconnect.
     command.arg("--network-caching=3000");
+    // Seeking on an HTTP stream forces a new byte-range request; if the
+    // mirror drops the connection instead of answering it (common on the
+    // free/scraped hosts this app streams from), VLC's default behavior is
+    // to give up rather than retry, which surfaces as the window closing
+    // outright mid-scrub. This tells it to reconnect instead.
+    command.arg("--http-reconnect");
 
     if let Some((port, password)) = vlc_status {
         command
@@ -742,5 +748,13 @@ mod tests {
             vlc_command("http://example.com/x.mp4", None, &[], None, None, None);
         let args: Vec<_> = command.get_args().collect();
         assert!(args.iter().any(|a| *a == "--network-caching=3000"));
+    }
+
+    #[test]
+    fn test_vlc_command_reconnects_dropped_http_streams() {
+        let command: std::process::Command =
+            vlc_command("http://example.com/x.mp4", None, &[], None, None, None);
+        let args: Vec<_> = command.get_args().collect();
+        assert!(args.iter().any(|a| *a == "--http-reconnect"));
     }
 }

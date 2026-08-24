@@ -124,14 +124,10 @@ impl TmdbClient {
     /// Finds the best TMDb match for a scraped title, using a per-(media
     /// type, title, year) cache so the same title is only ever looked up
     /// once, including a cached "no match" so a miss isn't retried forever.
-    pub async fn find_match(
-        &self,
-        media_type: &str,
-        title: &str,
-        year: &str,
-    ) -> Option<TmdbMatch> {
+    pub async fn find_match(&self, media_type: &str, title: &str, year: &str) -> Option<TmdbMatch> {
         let normalized_title = normalize_title(title);
-        if let Some(cached) = crate::cache::get_tmdb_match_cache(media_type, &normalized_title, year)
+        if let Some(cached) =
+            crate::cache::get_tmdb_match_cache(media_type, &normalized_title, year)
         {
             return serde_json::from_value(cached).ok();
         }
@@ -218,7 +214,12 @@ fn parse_id_list(payload: &serde_json::Value) -> Vec<u64> {
     payload
         .get("results")
         .and_then(|r| r.as_array())
-        .map(|results| results.iter().filter_map(|r| r.get("id")?.as_u64()).collect())
+        .map(|results| {
+            results
+                .iter()
+                .filter_map(|r| r.get("id")?.as_u64())
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -300,8 +301,14 @@ fn parse_match_item(
                 .collect()
         })
         .unwrap_or_default();
-    let rating = item.get("vote_average").and_then(|v| v.as_f64()).unwrap_or(0.0);
-    let popularity = item.get("popularity").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let rating = item
+        .get("vote_average")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0);
+    let popularity = item
+        .get("popularity")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0);
 
     Some(TmdbMatch {
         tmdb_id,
@@ -333,9 +340,12 @@ mod tests {
     }
 
     fn sample_genre_map() -> std::collections::HashMap<u64, String> {
-        [(878u64, "Science Fiction".to_string()), (12u64, "Adventure".to_string())]
-            .into_iter()
-            .collect()
+        [
+            (878u64, "Science Fiction".to_string()),
+            (12u64, "Adventure".to_string()),
+        ]
+        .into_iter()
+        .collect()
     }
 
     #[test]

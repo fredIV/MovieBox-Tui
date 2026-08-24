@@ -82,7 +82,7 @@ impl App {
                 }
                 KeyCode::Char('o') | KeyCode::Char('O') => {
                     let url = format!(
-                        "https://github.com/mesamirh/MovieBox-Tui/releases/tag/v{}",
+                        "https://github.com/fredIV/MovieBox-Tui/releases/tag/v{}",
                         version
                     );
                     let _ = open::that(&url);
@@ -599,9 +599,7 @@ impl App {
                         KeyCode::Char('d') | KeyCode::Char('D')
                             if self.state.continue_watching_focus =>
                         {
-                            self.action_sender
-                                .send(Action::RemoveContinueWatching)
-                                .ok();
+                            self.action_sender.send(Action::RemoveContinueWatching).ok();
                         }
                         KeyCode::Char(c)
                             if (key.modifiers.is_empty()

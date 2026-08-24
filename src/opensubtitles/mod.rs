@@ -116,7 +116,10 @@ impl OpenSubtitlesClient {
         let season_str;
         let episode_str;
 
-        if let Some(id) = imdb_id.map(|s| s.trim_start_matches("tt")).filter(|s| !s.is_empty()) {
+        if let Some(id) = imdb_id
+            .map(|s| s.trim_start_matches("tt"))
+            .filter(|s| !s.is_empty())
+        {
             if season.is_some() || episode.is_some() {
                 query.push(("parent_imdb_id", id));
             } else {
@@ -197,7 +200,12 @@ fn parse_search_results(payload: &serde_json::Value) -> Vec<SubtitleResult> {
     data.iter()
         .filter_map(|entry| {
             let attributes = entry.get("attributes")?;
-            let file_id = attributes.get("files")?.as_array()?.first()?.get("file_id")?.as_u64()?;
+            let file_id = attributes
+                .get("files")?
+                .as_array()?
+                .first()?
+                .get("file_id")?
+                .as_u64()?;
             let language = attributes
                 .get("language")
                 .and_then(|v| v.as_str())

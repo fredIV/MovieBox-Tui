@@ -76,8 +76,7 @@ fn extract_shelf_items(payload: &serde_json::Value, shelf_title: &str) -> Vec<Se
             continue;
         };
         for subject in subjects {
-            if let Some(result) =
-                shelf_subject_to_search_result(subject, ProviderKind::MovieBox)
+            if let Some(result) = shelf_subject_to_search_result(subject, ProviderKind::MovieBox)
                 && seen_ids.insert(result.id.clone())
             {
                 results.push(result);
@@ -271,13 +270,13 @@ impl App {
         self.state.search_error = None;
         self.state.browse_metrics.clear();
         self.state.search_results = items;
-        self.state.search_list_state.select(
-            if self.state.search_results.is_empty() {
+        self.state
+            .search_list_state
+            .select(if self.state.search_results.is_empty() {
                 None
             } else {
                 Some(0)
-            },
-        );
+            });
         if !self.state.search_results.is_empty() {
             self.prefetch_visible_posters();
         }
@@ -346,17 +345,15 @@ impl App {
 
         self.state.search_results = subjects
             .iter()
-            .filter_map(|item| {
-                shelf_subject_to_search_result(item, ProviderKind::FourKHdHub)
-            })
+            .filter_map(|item| shelf_subject_to_search_result(item, ProviderKind::FourKHdHub))
             .collect();
-        self.state.search_list_state.select(
-            if self.state.search_results.is_empty() {
+        self.state
+            .search_list_state
+            .select(if self.state.search_results.is_empty() {
                 None
             } else {
                 Some(0)
-            },
-        );
+            });
         if !self.state.search_results.is_empty() {
             self.prefetch_visible_posters();
         }
@@ -533,7 +530,9 @@ impl App {
 
             let mut ranked: Vec<(SearchResult, usize)> = Vec::new();
             for item in candidates {
-                let Some(matched) = tmdb.find_match("movie", &item.title, &item.release_year).await
+                let Some(matched) = tmdb
+                    .find_match("movie", &item.title, &item.release_year)
+                    .await
                 else {
                     continue;
                 };
@@ -556,13 +555,13 @@ impl App {
         }
         self.state.is_loading = false;
         self.state.search_results = results;
-        self.state.search_list_state.select(
-            if self.state.search_results.is_empty() {
+        self.state
+            .search_list_state
+            .select(if self.state.search_results.is_empty() {
                 None
             } else {
                 Some(0)
-            },
-        );
+            });
         if !self.state.search_results.is_empty() {
             self.prefetch_visible_posters();
         }
@@ -655,7 +654,8 @@ impl App {
         }
         self.state.is_loading_similar_titles = false;
         self.state.similar_titles_popup = false;
-        self.state.notify(NotificationKind::Error, "More Like This", error);
+        self.state
+            .notify(NotificationKind::Error, "More Like This", error);
     }
 }
 
@@ -762,7 +762,10 @@ mod tests {
         assert_eq!(result.title, "The Bear");
         assert_eq!(result.stype, 2);
         assert_eq!(result.release_year, "2022");
-        assert_eq!(result.cover_url.as_deref(), Some("https://example.com/cover.jpg"));
+        assert_eq!(
+            result.cover_url.as_deref(),
+            Some("https://example.com/cover.jpg")
+        );
     }
 
     #[test]

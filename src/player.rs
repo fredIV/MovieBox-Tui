@@ -8,6 +8,13 @@ pub enum PlayerKind {
     Iina,
     Vlc,
     AndroidIntent,
+    /// No local video player at all — e.g. SSH'd in from a phone with no
+    /// native execution possible (iOS has no Termux equivalent). Copies the
+    /// resolved stream URL to the terminal's clipboard via the OSC 52
+    /// escape sequence instead of spawning anything, so it can be pasted
+    /// into a native video app (Infuse, VLC, nPlayer, ...) on the device
+    /// actually holding the SSH session.
+    CopyUrl,
 }
 
 impl PlayerKind {
@@ -17,6 +24,7 @@ impl PlayerKind {
             PlayerKind::Iina => "IINA",
             PlayerKind::Vlc => "VLC",
             PlayerKind::AndroidIntent => "Android Player",
+            PlayerKind::CopyUrl => "Copy Stream URL",
         }
     }
 
@@ -26,6 +34,7 @@ impl PlayerKind {
             PlayerKind::Iina => "iina",
             PlayerKind::Vlc => "vlc",
             PlayerKind::AndroidIntent => "android",
+            PlayerKind::CopyUrl => "copy-url",
         }
     }
 
@@ -35,6 +44,7 @@ impl PlayerKind {
             "iina" => Some(PlayerKind::Iina),
             "vlc" => Some(PlayerKind::Vlc),
             "android" | "androidintent" | "android-intent" => Some(PlayerKind::AndroidIntent),
+            "copy-url" | "copyurl" | "url" => Some(PlayerKind::CopyUrl),
             _ => None,
         }
     }
@@ -65,11 +75,32 @@ pub fn detect() -> Vec<PlayerKind> {
         players.push(PlayerKind::AndroidIntent);
     }
 
+    // Always offered last: a genuine local player is always preferable
+    // when one exists (this is never picked as the default — see
+    // `available_players.first()` at the launch site — unless nothing else
+    // was detected), but it should never be unavailable either, since it's
+    // the only way to use this app at all over an iOS SSH session.
+    players.push(PlayerKind::CopyUrl);
+
     players
 }
 
+/// Copies `text` to the terminal's clipboard via the OSC 52 escape
+/// sequence. Unlike a native clipboard API, this works over SSH: the
+/// terminal *emulator* on the other end of the connection (not the remote
+/// shell) is what interprets it, so running this on a remote server still
+/// sets the clipboard on the phone/laptop actually driving the session —
+/// which is what makes "copy the stream URL" a usable playback path on iOS,
+/// where nothing can execute natively.
+pub fn copy_to_clipboard_osc52(text: &str) {
+    use base64::Engine;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(text);
+    print!("\x1b]52;c;{encoded}\x07");
+    let _ = std::io::Write::flush(&mut std::io::stdout());
+}
+
 pub fn supports_headers(kind: PlayerKind, headers: &[(String, String)]) -> bool {
-    if kind == PlayerKind::AndroidIntent {
+    if kind == PlayerKind::AndroidIntent || kind == PlayerKind::CopyUrl {
         return false;
     }
     #[cfg(target_os = "macos")]
@@ -106,6 +137,10 @@ pub fn command(
         PlayerKind::Iina => iina_command(url, subtitle, headers, window, resume_seconds, tracker),
         PlayerKind::Vlc => vlc_command(url, subtitle, headers, window, resume_seconds, vlc_status),
         PlayerKind::AndroidIntent => android_intent_command(url),
+        PlayerKind::CopyUrl => unreachable!(
+            "PlayerKind::CopyUrl never spawns a process — launch_player intercepts it \
+             before calling player::command"
+        ),
     }
 }
 
@@ -756,5 +791,26 @@ mod tests {
             vlc_command("http://example.com/x.mp4", None, &[], None, None, None);
         let args: Vec<_> = command.get_args().collect();
         assert!(args.iter().any(|a| *a == "--http-reconnect"));
+    }
+
+    #[test]
+    fn test_player_kind_parse_roundtrips_copy_url() {
+        assert_eq!(PlayerKind::parse("copy-url"), Some(PlayerKind::CopyUrl));
+        assert_eq!(PlayerKind::parse("copyurl"), Some(PlayerKind::CopyUrl));
+        assert_eq!(PlayerKind::parse("url"), Some(PlayerKind::CopyUrl));
+        assert_eq!(PlayerKind::CopyUrl.config_key(), "copy-url");
+    }
+
+    #[test]
+    fn test_detect_always_includes_copy_url_as_last_resort() {
+        let players = detect();
+        assert_eq!(players.last(), Some(&PlayerKind::CopyUrl));
+    }
+
+    #[test]
+    fn test_copy_url_never_reports_supporting_headers() {
+        let headers = vec![("Referer".to_string(), "https://example.com".to_string())];
+        assert!(!supports_headers(PlayerKind::CopyUrl, &headers));
+        assert!(!supports_headers(PlayerKind::CopyUrl, &[]));
     }
 }

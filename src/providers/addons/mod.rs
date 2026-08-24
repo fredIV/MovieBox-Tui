@@ -7,4 +7,3 @@ pub use adapter::{meta_detail_to_moviebox_json, meta_to_search_result, releases_
 pub use aggregator::aggregate_streams;
 pub use client::AddonClient;
 pub use models::{AddonManifest, InstalledAddon, MetaDetail, MetaItem, StreamItem};
-

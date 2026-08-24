@@ -4,10 +4,8 @@
 
 Watch and download movies, TV shows, anime, and live TV right in your terminal — without opening a browser.
 
-[![Crates.io](https://img.shields.io/crates/v/moviebox-tui.svg?logo=rust)](https://crates.io/crates/moviebox-tui)
-[![Crates.io Downloads](https://img.shields.io/crates/d/moviebox-tui.svg)](https://crates.io/crates/moviebox-tui)
-[![CI](https://github.com/mesamirh/MovieBox-Tui/actions/workflows/ci.yml/badge.svg)](https://github.com/mesamirh/MovieBox-Tui/actions/workflows/ci.yml)
-[![License](https://img.shields.io/crates/l/moviebox-tui.svg)](#license)
+[![CI](https://github.com/fredIV/MovieBox-Tui/actions/workflows/ci.yml/badge.svg)](https://github.com/fredIV/MovieBox-Tui/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 
 </div>
 
@@ -46,18 +44,12 @@ A media player (**[mpv](https://mpv.io)**, **[VLC](https://www.videolan.org/vlc/
 
 ### macOS
 
-Using **Homebrew**:
+Using the automated installer:
 ```bash
-brew tap mesamirh/moviebox-tui https://github.com/mesamirh/MovieBox-Tui
-brew install mesamirh/moviebox-tui/moviebox-tui
+curl -fsSL https://raw.githubusercontent.com/fredIV/MovieBox-Tui/dev/install.sh -o install.sh && bash install.sh
 ```
 
-Or using the automated installer:
-```bash
-curl -fsSL https://raw.githubusercontent.com/mesamirh/MovieBox-Tui/main/install.sh -o install.sh && bash install.sh
-```
-
-*(Or download the prebuilt `MovieBox_macOS_Universal.tar.gz` from [GitHub Releases](https://github.com/mesamirh/MovieBox-Tui/releases/latest))*
+*(Or download the prebuilt `MovieBox_macOS_Universal.tar.gz` from [GitHub Releases](https://github.com/fredIV/MovieBox-Tui/releases/latest))*
 
 ---
 
@@ -65,12 +57,12 @@ curl -fsSL https://raw.githubusercontent.com/mesamirh/MovieBox-Tui/main/install.
 
 Using the automated installer (installs prebuilt static binary to `~/.local/bin`):
 ```bash
-curl -fsSL https://raw.githubusercontent.com/mesamirh/MovieBox-Tui/main/install.sh -o install.sh && bash install.sh
+curl -fsSL https://raw.githubusercontent.com/fredIV/MovieBox-Tui/dev/install.sh -o install.sh && bash install.sh
 ```
 
 Or manual installation:
 ```bash
-curl -LO https://github.com/mesamirh/MovieBox-Tui/releases/latest/download/MovieBox_Linux_x64.tar.gz
+curl -LO https://github.com/fredIV/MovieBox-Tui/releases/latest/download/MovieBox_Linux_x64.tar.gz
 tar -xzf MovieBox_Linux_x64.tar.gz
 mkdir -p ~/.local/bin && mv moviebox-tui ~/.local/bin/
 ```
@@ -81,11 +73,11 @@ mkdir -p ~/.local/bin && mv moviebox-tui ~/.local/bin/
 
 Using **PowerShell**:
 ```powershell
-irm https://raw.githubusercontent.com/mesamirh/MovieBox-Tui/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/fredIV/MovieBox-Tui/dev/install.ps1 | iex
 ```
 
 Or manual installation:
-1. Download `MovieBox_Windows_x64.zip` (or `MovieBox_Windows_arm64.zip`) from [GitHub Releases](https://github.com/mesamirh/MovieBox-Tui/releases/latest).
+1. Download `MovieBox_Windows_x64.zip` (or `MovieBox_Windows_arm64.zip`) from [GitHub Releases](https://github.com/fredIV/MovieBox-Tui/releases/latest).
 2. Extract the archive and place `moviebox-tui.exe` in your PATH (e.g. `%LOCALAPPDATA%\Programs\MovieBox-Tui\bin`).
 
 *(Note: If Windows SmartScreen displays an "Unknown Publisher" prompt on first launch, click **More info** → **Run anyway**)*
@@ -96,24 +88,33 @@ Or manual installation:
 
 Using the automated installer (installs prebuilt static ARM64 binary into `$PREFIX/bin`):
 ```bash
-curl -fsSL https://raw.githubusercontent.com/mesamirh/MovieBox-Tui/main/install.sh -o install.sh && bash install.sh
+curl -fsSL https://raw.githubusercontent.com/fredIV/MovieBox-Tui/dev/install.sh -o install.sh && bash install.sh
 termux-setup-storage
 ```
 
-*(Or compile natively via Cargo: `pkg install rust && cargo install moviebox-tui --locked`)*
+*(Or the same manual `MovieBox_Linux_arm64.tar.gz` download from Releases works fine under Termux — no separate Android build is needed. Video plays by handing off to a real installed player app, e.g. VLC for Android, via an Android intent.)*
+
+---
+
+### iOS
+
+iOS has no equivalent of Termux, so nothing runs natively — SSH into a machine that's
+already running the app (a PC, a small home server, a VPS) using an iOS SSH client
+(e.g. [Blink Shell](https://blink.sh), [Termius](https://termius.com)). Browsing,
+searching, and downloading all work normally over SSH. For playback, pick **Copy
+Stream URL** in the player picker — it copies the resolved link to your device's
+clipboard (via the OSC 52 terminal escape sequence, which works right through the SSH
+session) so you can paste it into a native iOS video app like Infuse or VLC.
 
 ---
 
 <details>
-<summary><b>From Source / Cargo (Developers)</b></summary>
+<summary><b>From Source (Developers)</b></summary>
 
 ```bash
-cargo install moviebox-tui --locked
-```
-
-```bash
-git clone https://github.com/mesamirh/MovieBox-Tui.git
+git clone https://github.com/fredIV/MovieBox-Tui.git
 cd MovieBox-Tui
+git checkout dev
 cargo build --release --locked
 ```
 
@@ -127,7 +128,7 @@ sha256sum -c SHA256SUMS --ignore-missing
 ```
 
 ```bash
-gh attestation verify <archive-file> -R mesamirh/MovieBox-Tui
+gh attestation verify <archive-file> -R fredIV/MovieBox-Tui
 ```
 
 </details>
@@ -168,26 +169,10 @@ All in-depth guides and technical details are available in the [`docs/`](docs/) 
 
 ## Feedback & Support
 
-If you find the project useful, here are a few simple ways to support it:
-
-- **Star the repository** on GitHub to help others discover it.
-- **Report bugs or request features** by opening an [issue](https://github.com/mesamirh/MovieBox-Tui/issues).
-- **Share the project** with friends, colleagues, or terminal enthusiasts.
+- **Report bugs or request features** by opening an [issue](https://github.com/fredIV/MovieBox-Tui/issues).
 - **Contribute improvements** to scrapers, performance, or docs via [pull requests](CONTRIBUTING.md).
 
-<details>
-<summary><b>Optional Support</b></summary>
-
-If you would like to support ongoing development directly:
-
-| Network / Asset | Address |
-| :--- | :--- |
-| **USDT (TRC20)** | `TL4yW73qmbKZpBWwbEFgjBpwVkPDFTkJgV` |
-| **Bitcoin (BTC)** | `3MEAtqtRWrQBhnaMi3Zuf5nt2efNUS2LUQ` |
-| **Ethereum / EVM** | `0x7ea20d5fa29d87f33195f5a3b211ff94038d794c` |
-| **Solana (SOL)** | `6ctm5WFv73MNywoCKAz3xK72yizSspHa72rFNygooU6` |
-
-</details>
+This is a personal fork of [mesamirh/MovieBox-Tui](https://github.com/mesamirh/MovieBox-Tui) — see [CONTRIBUTING.md](CONTRIBUTING.md) for how it relates to the upstream project.
 
 ## License
 

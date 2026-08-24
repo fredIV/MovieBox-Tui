@@ -712,20 +712,11 @@ mod tests {
     #[test]
     fn test_import_merge_adds_new_and_keeps_newer_timestamp() {
         let mut manager = HistoryManager {
-            recent: vec![dummy_item(
-                "moviebox",
-                "mb_series",
-                "Show",
-                2,
-                "2024",
-                1,
-                1,
-            )],
+            recent: vec![dummy_item("moviebox", "mb_series", "Show", 2, "2024", 1, 1)],
             watched: HashSet::new(),
         };
 
-        let mut newer_episode =
-            dummy_item("moviebox", "mb_series", "Show", 2, "2024", 1, 2);
+        let mut newer_episode = dummy_item("moviebox", "mb_series", "Show", 2, "2024", 1, 2);
         newer_episode.timestamp = 5000;
         let mut incoming = HistoryManager::default();
         incoming.recent.push(newer_episode);
@@ -829,7 +820,8 @@ mod tests {
         short_completed.completed = true;
         short_completed.duration_seconds = Some(1800);
 
-        let mut long_in_progress = dummy_item("moviebox", "mb_2", "LongUnfinished", 1, "2021", 0, 0);
+        let mut long_in_progress =
+            dummy_item("moviebox", "mb_2", "LongUnfinished", 1, "2021", 0, 0);
         long_in_progress.completed = false;
         long_in_progress.duration_seconds = Some(10800);
 
@@ -861,7 +853,15 @@ mod tests {
 
     #[test]
     fn test_history_to_csv_escapes_commas_and_quotes_in_title() {
-        let item = dummy_item("moviebox", "mb_1", "Dune: Part Two, \"Extended\"", 1, "2021", 0, 0);
+        let item = dummy_item(
+            "moviebox",
+            "mb_1",
+            "Dune: Part Two, \"Extended\"",
+            1,
+            "2021",
+            0,
+            0,
+        );
         let csv = history_to_csv(&[item]);
         assert!(csv.contains("\"Dune: Part Two, \"\"Extended\"\"\""));
     }

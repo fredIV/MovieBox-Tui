@@ -82,8 +82,8 @@ impl App {
                             self.action_sender
                                 .send(Action::SelectFourKHdHubTopRated)
                                 .ok();
-                        } else if let Some((_, slug)) = crate::providers::fourkhdhub::GENRE_CATEGORIES
-                            .get(clicked_idx - 2)
+                        } else if let Some((_, slug)) =
+                            crate::providers::fourkhdhub::GENRE_CATEGORIES.get(clicked_idx - 2)
                         {
                             self.action_sender
                                 .send(Action::SelectFourKHdHubCategory(slug.to_string()))
@@ -142,7 +142,7 @@ impl App {
                         self.action_sender.send(Action::StartSelfUpdate).ok();
                     } else if col < layout.open_btn_end_x {
                         let url =
-                            format!("https://github.com/mesamirh/MovieBox-Tui/releases/tag/v{ver}");
+                            format!("https://github.com/fredIV/MovieBox-Tui/releases/tag/v{ver}");
                         let _ = open::that(&url);
                     }
                     self.state.update_available = None;
@@ -192,7 +192,9 @@ impl App {
             };
             match hit_test_centered_picker(area, col, row, 44, count, 36, 60) {
                 Some(Some(clicked_idx)) if !self.state.is_loading_similar_titles => {
-                    self.state.similar_titles_list_state.select(Some(clicked_idx));
+                    self.state
+                        .similar_titles_list_state
+                        .select(Some(clicked_idx));
                     self.action_sender.send(Action::Submit).ok();
                 }
                 Some(_) => {}
@@ -212,7 +214,9 @@ impl App {
             };
             match hit_test_centered_picker(area, col, row, 44, count, 40, 60) {
                 Some(Some(clicked_idx)) if !self.state.is_loading_opensubtitles => {
-                    self.state.opensubtitles_list_state.select(Some(clicked_idx));
+                    self.state
+                        .opensubtitles_list_state
+                        .select(Some(clicked_idx));
                     self.action_sender.send(Action::Submit).ok();
                 }
                 Some(_) => {}

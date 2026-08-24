@@ -323,7 +323,9 @@ mod tests {
     #[test]
     fn test_import_merge_skips_existing_and_adds_new() {
         let mut manager = FavoritesManager::default();
-        manager.items.push(dummy_item("moviebox", "mb_1", "Dune", 1, "2021"));
+        manager
+            .items
+            .push(dummy_item("moviebox", "mb_1", "Dune", 1, "2021"));
 
         let mut incoming = FavoritesManager::default();
         incoming

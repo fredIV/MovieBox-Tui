@@ -274,12 +274,8 @@ fn render_favorites_landing(frame: &mut Frame, area: Rect, state: &AppState, the
             .new_episode_alerts
             .get(&format!("{}::{}", item.provider, item.subject_id))
             .copied();
-        let badge = new_count
-            .map(|n| format!("  +{n} new"))
-            .unwrap_or_default();
-        let max_title_width = row_area
-            .width
-            .saturating_sub(14 + badge.len() as u16) as usize;
+        let badge = new_count.map(|n| format!("  +{n} new")).unwrap_or_default();
+        let max_title_width = row_area.width.saturating_sub(14 + badge.len() as u16) as usize;
         let mut spans = vec![
             Span::styled(prefix, theme.accent),
             Span::styled(
@@ -433,7 +429,12 @@ fn render_continue_watching_landing(
 /// Renders the Top Movies landing card and returns the height it used (0 if
 /// nothing was drawn), so callers can stack another card below it. Sourced
 /// straight from the provider's own "Top Movies" homepage shelf.
-fn render_top_movies_landing(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) -> u16 {
+fn render_top_movies_landing(
+    frame: &mut Frame,
+    area: Rect,
+    state: &AppState,
+    theme: &Theme,
+) -> u16 {
     if area.height < 2 || area.width < 20 {
         return 0;
     }
@@ -914,10 +915,12 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &mut AppState, theme: &Theme) 
             // homepage shelf, a category) is provider-uniform by
             // construction, so this doubles as "was this a unified search"
             // without needing a separate flag to keep in sync.
-            let mixed_providers = state
-                .search_results
-                .first()
-                .is_some_and(|first| state.search_results.iter().any(|r| r.provider != first.provider));
+            let mixed_providers = state.search_results.first().is_some_and(|first| {
+                state
+                    .search_results
+                    .iter()
+                    .any(|r| r.provider != first.provider)
+            });
 
             let row_height = state.poster_rows.max(3) + 1;
             state.visible_items = (results_area.height as usize) / (row_height as usize);
@@ -1222,8 +1225,10 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &mut AppState, theme: &Theme) 
 
                     if mixed_providers {
                         info_spans.push(ratatui::text::Span::styled(" • ", theme.text_dim));
-                        info_spans
-                            .push(ratatui::text::Span::styled(res.provider.to_string(), theme.text));
+                        info_spans.push(ratatui::text::Span::styled(
+                            res.provider.to_string(),
+                            theme.text,
+                        ));
                     }
                 }
 

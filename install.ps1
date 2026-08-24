@@ -17,7 +17,7 @@ Set-StrictMode -Version Latest
 
 $AppName = "MovieBox-Tui"
 $BinName = "moviebox-tui.exe"
-$Repo = "mesamirh/MovieBox-Tui"
+$Repo = "fredIV/MovieBox-Tui"
 $DefaultInstallDir = Join-Path $env:LOCALAPPDATA "Programs\MovieBox-Tui\bin"
 
 if ($Help) {
@@ -25,7 +25,7 @@ if ($Help) {
 MovieBox-TUI Installer (Windows PowerShell)
 
 USAGE:
-    irm https://raw.githubusercontent.com/mesamirh/MovieBox-Tui/main/install.ps1 | iex
+    irm https://raw.githubusercontent.com/fredIV/MovieBox-Tui/dev/install.ps1 | iex
     .\install.ps1 [OPTIONS]
 
 OPTIONS:

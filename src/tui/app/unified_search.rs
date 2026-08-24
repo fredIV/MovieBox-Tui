@@ -29,7 +29,9 @@ pub(super) fn parse_search_subjects(
         return results;
     };
 
-    let normalized_query = query.to_lowercase().replace(|c: char| !c.is_alphanumeric(), "");
+    let normalized_query = query
+        .to_lowercase()
+        .replace(|c: char| !c.is_alphanumeric(), "");
 
     for item in subjects {
         let id = item
@@ -51,7 +53,10 @@ pub(super) fn parse_search_subjects(
             continue;
         }
 
-        let stype = item.get("subjectType").and_then(|s| s.as_i64()).unwrap_or(0);
+        let stype = item
+            .get("subjectType")
+            .and_then(|s| s.as_i64())
+            .unwrap_or(0);
         let release_year = item
             .get("releaseDate")
             .and_then(|rd| rd.as_str())
@@ -202,7 +207,9 @@ impl App {
         self.state.is_loading = false;
         let count = results.len();
         self.state.search_results = results;
-        self.state.search_list_state.select(if count == 0 { None } else { Some(0) });
+        self.state
+            .search_list_state
+            .select(if count == 0 { None } else { Some(0) });
         if count > 0 {
             self.prefetch_visible_posters();
         }

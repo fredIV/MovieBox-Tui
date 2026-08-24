@@ -23,7 +23,11 @@ fn should_autoplay(completed: bool, was_replaced: bool, exited_cleanly: bool) ->
 /// just closing the window normally and left no trace anywhere. Excludes a
 /// deliberate replace-kill either way, since that's expected to exit
 /// non-cleanly (or print shutdown noise) as a matter of course.
-fn should_log_unexpected_exit(was_replaced: bool, exit_success: bool, stderr_is_empty: bool) -> bool {
+fn should_log_unexpected_exit(
+    was_replaced: bool,
+    exit_success: bool,
+    stderr_is_empty: bool,
+) -> bool {
     !was_replaced && (!exit_success || !stderr_is_empty)
 }
 
@@ -179,6 +183,21 @@ impl App {
                 NotificationKind::Error,
                 "Unsupported stream",
                 "Only HTTP and HTTPS stream protocols are supported for playback.",
+            );
+            return;
+        }
+
+        if kind == crate::tui::state::PlayerKind::CopyUrl {
+            self.state.is_playing = false;
+            self.state.is_resolving_playback = false;
+            crate::player::copy_to_clipboard_osc52(&link);
+            self.state.notify(
+                NotificationKind::Success,
+                "Stream URL Copied",
+                format!(
+                    "Copied to your terminal's clipboard (if it supports it). Paste into a \
+                     video app to play:\n{link}"
+                ),
             );
             return;
         }
@@ -351,19 +370,18 @@ impl App {
                     // so pausing or seeking doesn't throw progress off. This
                     // task is cheap (one small loopback request per tick)
                     // and is aborted the moment playback ends below.
-                    let vlc_progress = std::sync::Arc::new(std::sync::Mutex::new(None::<(
-                        u64,
-                        u64,
-                        bool,
-                    )>));
+                    let vlc_progress =
+                        std::sync::Arc::new(std::sync::Mutex::new(None::<(u64, u64, bool)>));
                     let vlc_poll_task = vlc_status_credentials.as_ref().map(|(port, password)| {
                         let progress = vlc_progress.clone();
                         let client = service.http_client().clone();
                         let port = *port;
                         let password = password.clone();
                         tokio::spawn(async move {
-                            let mut interval = tokio::time::interval(std::time::Duration::from_secs(5));
-                            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                            let mut interval =
+                                tokio::time::interval(std::time::Duration::from_secs(5));
+                            interval
+                                .set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
                             loop {
                                 interval.tick().await;
                                 if let Some(reading) =
@@ -457,12 +475,13 @@ impl App {
                                     | crate::tui::state::PlayerKind::Iina => tracker_opts
                                         .as_ref()
                                         .and_then(|(provider, subject_id, season, episode)| {
-                                            let path = crate::tui::player::tracker::state_file_path(
-                                                provider.as_str(),
-                                                subject_id.as_str(),
-                                                *season,
-                                                *episode,
-                                            )?;
+                                            let path =
+                                                crate::tui::player::tracker::state_file_path(
+                                                    provider.as_str(),
+                                                    subject_id.as_str(),
+                                                    *season,
+                                                    *episode,
+                                                )?;
                                             let content = std::fs::read_to_string(&path).ok()?;
                                             let state: crate::history::PendingPlaybackState =
                                                 serde_json::from_str(&content).ok()?;
@@ -476,7 +495,8 @@ impl App {
                                     crate::tui::state::PlayerKind::Vlc => {
                                         *vlc_progress.lock().unwrap()
                                     }
-                                    crate::tui::state::PlayerKind::AndroidIntent => None,
+                                    crate::tui::state::PlayerKind::AndroidIntent
+                                    | crate::tui::state::PlayerKind::CopyUrl => None,
                                 }
                                 .filter(|(_, duration, _)| *duration > 0);
 
@@ -795,6 +815,7 @@ impl App {
                             crate::tui::state::PlayerKind::Iina => "IINA",
                             crate::tui::state::PlayerKind::Vlc => "VLC",
                             crate::tui::state::PlayerKind::AndroidIntent => "Android Player",
+                            crate::tui::state::PlayerKind::CopyUrl => "Copy Stream URL",
                         };
                         self.state.notify(
                             NotificationKind::Info,

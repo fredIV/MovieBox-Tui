@@ -10,7 +10,11 @@ use std::time::{Duration, Instant};
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
-fn should_log_unexpected_exit(was_replaced: bool, exit_success: bool, stderr_is_empty: bool) -> bool {
+fn should_log_unexpected_exit(
+    was_replaced: bool,
+    exit_success: bool,
+    stderr_is_empty: bool,
+) -> bool {
     !was_replaced && (!exit_success || !stderr_is_empty)
 }
 
@@ -64,7 +68,11 @@ async fn test_late_nonzero_exit_is_captured_past_the_startup_window() {
     // well outside the 3-second startup-crash detection window.
     assert!(start.elapsed() >= Duration::from_secs(3));
     assert!(!status.success());
-    assert!(should_log_unexpected_exit(false, status.success(), error_output.trim().is_empty()));
+    assert!(should_log_unexpected_exit(
+        false,
+        status.success(),
+        error_output.trim().is_empty()
+    ));
     assert!(error_output.trim().contains("boom"));
 }
 
@@ -89,7 +97,11 @@ async fn test_clean_exit_with_stderr_output_is_still_flagged() {
     // just closing the player normally.
     assert!(status.success());
     assert!(!error_output.trim().is_empty());
-    assert!(should_log_unexpected_exit(false, status.success(), error_output.trim().is_empty()));
+    assert!(should_log_unexpected_exit(
+        false,
+        status.success(),
+        error_output.trim().is_empty()
+    ));
 }
 
 #[test]

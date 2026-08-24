@@ -135,7 +135,7 @@ impl App {
                 Some(true)
             }
             crate::tui::commands::ParsedCommand::Github => {
-                let _ = open::that("https://github.com/mesamirh/MovieBox-Tui");
+                let _ = open::that("https://github.com/fredIV/MovieBox-Tui");
                 self.state.search_query.clear();
                 self.state.input_mode = InputMode::Normal;
                 Some(true)

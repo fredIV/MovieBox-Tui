@@ -470,13 +470,27 @@ fn get_tmdb_match_path(media_type: &str, title: &str, year: &str) -> PathBuf {
 /// miss (no confident match found), so a bad lookup isn't retried on every
 /// call, distinguished from "no cache entry at all" by `read_json_cache`'s
 /// `is_null()` check having already been bypassed via a wrapper object.
-pub fn get_tmdb_match_cache(media_type: &str, title: &str, year: &str) -> Option<serde_json::Value> {
+pub fn get_tmdb_match_cache(
+    media_type: &str,
+    title: &str,
+    year: &str,
+) -> Option<serde_json::Value> {
     let path = get_tmdb_match_path(media_type, title, year);
     let wrapper = read_json_cache(&path, CACHE_EXPIRY_SECS)?;
-    Some(wrapper.get("match").cloned().unwrap_or(serde_json::Value::Null))
+    Some(
+        wrapper
+            .get("match")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null),
+    )
 }
 
-pub fn set_tmdb_match_cache(media_type: &str, title: &str, year: &str, data: Option<&serde_json::Value>) {
+pub fn set_tmdb_match_cache(
+    media_type: &str,
+    title: &str,
+    year: &str,
+    data: Option<&serde_json::Value>,
+) {
     let path = get_tmdb_match_path(media_type, title, year);
     let wrapper = serde_json::json!({ "match": data });
     write_json_cache(&path, &wrapper);
@@ -490,7 +504,10 @@ fn get_tmdb_genre_path(media_type: &str) -> PathBuf {
 }
 
 pub fn get_tmdb_genre_cache(media_type: &str) -> Option<serde_json::Value> {
-    read_json_cache(&get_tmdb_genre_path(media_type), TMDB_GENRE_CACHE_EXPIRY_SECS)
+    read_json_cache(
+        &get_tmdb_genre_path(media_type),
+        TMDB_GENRE_CACHE_EXPIRY_SECS,
+    )
 }
 
 pub fn set_tmdb_genre_cache(media_type: &str, data: &serde_json::Value) {
@@ -521,7 +538,10 @@ fn get_tmdb_similar_path(media_type: &str, tmdb_id: u64) -> PathBuf {
 }
 
 pub fn get_tmdb_similar_cache(media_type: &str, tmdb_id: u64) -> Option<serde_json::Value> {
-    read_json_cache(&get_tmdb_similar_path(media_type, tmdb_id), CACHE_EXPIRY_SECS)
+    read_json_cache(
+        &get_tmdb_similar_path(media_type, tmdb_id),
+        CACHE_EXPIRY_SECS,
+    )
 }
 
 pub fn set_tmdb_similar_cache(media_type: &str, tmdb_id: u64, data: &serde_json::Value) {

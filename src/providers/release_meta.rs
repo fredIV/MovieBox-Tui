@@ -29,9 +29,17 @@ pub fn detect_quality(value: &str) -> Option<String> {
 /// same underlying codec and both are worth showing.
 pub fn detect_codec(value: &str) -> Option<String> {
     let upper = value.to_ascii_uppercase();
-    if upper.contains("HEVC") || upper.contains("X265") || upper.contains("H.265") || upper.contains("H265") {
+    if upper.contains("HEVC")
+        || upper.contains("X265")
+        || upper.contains("H.265")
+        || upper.contains("H265")
+    {
         Some("HEVC/x265".to_string())
-    } else if upper.contains("AVC") || upper.contains("X264") || upper.contains("H.264") || upper.contains("H264") {
+    } else if upper.contains("AVC")
+        || upper.contains("X264")
+        || upper.contains("H.264")
+        || upper.contains("H264")
+    {
         Some("AVC/x264".to_string())
     } else if upper.contains("AV1") {
         Some("AV1".to_string())
@@ -196,7 +204,10 @@ mod tests {
     fn test_detect_codec_unifies_hevc_aliases() {
         assert_eq!(detect_codec("Movie.x265.mkv").as_deref(), Some("HEVC/x265"));
         assert_eq!(detect_codec("Movie.HEVC.mkv").as_deref(), Some("HEVC/x265"));
-        assert_eq!(detect_codec("Movie.H.265.mkv").as_deref(), Some("HEVC/x265"));
+        assert_eq!(
+            detect_codec("Movie.H.265.mkv").as_deref(),
+            Some("HEVC/x265")
+        );
     }
 
     #[test]
@@ -239,10 +250,7 @@ mod tests {
 
     #[test]
     fn test_normalize_language_label_prefers_detection_then_falls_back() {
-        assert_eq!(
-            normalize_language_label("hindi"),
-            Some("Hindi".to_string())
-        );
+        assert_eq!(normalize_language_label("hindi"), Some("Hindi".to_string()));
         assert_eq!(
             normalize_language_label("Original | Commentary"),
             Some("Original, Commentary".to_string())

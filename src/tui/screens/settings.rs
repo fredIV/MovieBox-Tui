@@ -27,7 +27,11 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
             "  Toggles",
             theme.header.add_modifier(ratatui::style::Modifier::BOLD),
         )]),
-        row(theme, "Auto-update on startup", on_off(state.auto_update).to_string()),
+        row(
+            theme,
+            "Auto-update on startup",
+            on_off(state.auto_update).to_string(),
+        ),
         row(
             theme,
             "Autoplay next episode",
@@ -48,9 +52,21 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
             "  Providers",
             theme.header.add_modifier(ratatui::style::Modifier::BOLD),
         )]),
-        row(theme, "Active provider", state.active_provider.label().to_string()),
-        row(theme, "BDIX providers enabled", on_off(state.bdix_enabled).to_string()),
-        row(theme, "Addon mode enabled", on_off(state.addons_enabled).to_string()),
+        row(
+            theme,
+            "Active provider",
+            state.active_provider.label().to_string(),
+        ),
+        row(
+            theme,
+            "BDIX providers enabled",
+            on_off(state.bdix_enabled).to_string(),
+        ),
+        row(
+            theme,
+            "Addon mode enabled",
+            on_off(state.addons_enabled).to_string(),
+        ),
         Line::from(vec![]),
         Line::from(vec![Span::styled(
             "  Playback",
@@ -124,6 +140,8 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
         .border_type(crate::tui::overlay::border_type(state.basic_terminal))
         .border_style(theme.border_focus);
 
-    let p = Paragraph::new(lines).block(block).alignment(Alignment::Left);
+    let p = Paragraph::new(lines)
+        .block(block)
+        .alignment(Alignment::Left);
     frame.render_widget(p, popup_chunk);
 }

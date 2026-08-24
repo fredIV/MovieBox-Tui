@@ -656,7 +656,9 @@ impl App {
                             let current =
                                 self.state.top_movies_landing_state.selected().unwrap_or(0);
                             if current > 0 {
-                                self.state.top_movies_landing_state.select(Some(current - 1));
+                                self.state
+                                    .top_movies_landing_state
+                                    .select(Some(current - 1));
                             } else if self.state.favorites_landing_visible() {
                                 self.state.top_movies_focus = false;
                                 let last =
@@ -833,7 +835,9 @@ impl App {
                             let current =
                                 self.state.top_movies_landing_state.selected().unwrap_or(0);
                             if current + 1 < total {
-                                self.state.top_movies_landing_state.select(Some(current + 1));
+                                self.state
+                                    .top_movies_landing_state
+                                    .select(Some(current + 1));
                             }
                             return None;
                         }

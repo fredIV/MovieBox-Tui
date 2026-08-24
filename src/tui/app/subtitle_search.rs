@@ -34,7 +34,8 @@ impl App {
                 );
             }
             Action::OpenSubtitlesLinkFailed(error) => {
-                self.state.notify(NotificationKind::Error, "Subtitle Unavailable", error);
+                self.state
+                    .notify(NotificationKind::Error, "Subtitle Unavailable", error);
             }
             _ => return None,
         }
@@ -136,7 +137,8 @@ impl App {
         }
         self.state.is_loading_opensubtitles = false;
         self.state.opensubtitles_popup = false;
-        self.state.notify(NotificationKind::Error, "OpenSubtitles", error);
+        self.state
+            .notify(NotificationKind::Error, "OpenSubtitles", error);
     }
 
     /// Resolves the chosen result's `file_id` into a temporary playable URL

@@ -391,7 +391,11 @@ fn looks_like_subtitle_content(bytes: &[u8]) -> bool {
     if trimmed.is_empty() {
         return false;
     }
-    let lower_start = trimmed.chars().take(256).collect::<String>().to_ascii_lowercase();
+    let lower_start = trimmed
+        .chars()
+        .take(256)
+        .collect::<String>()
+        .to_ascii_lowercase();
     if lower_start.starts_with("<!doctype")
         || lower_start.starts_with("<html")
         || trimmed.starts_with('{')

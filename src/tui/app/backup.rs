@@ -36,7 +36,8 @@ impl App {
 
         let clean_arg = raw_arg.trim_matches(|c| c == '\'' || c == '"').trim();
         let target = if clean_arg.is_empty() {
-            self.resolve_download_base_dir().join(default_backup_filename())
+            self.resolve_download_base_dir()
+                .join(default_backup_filename())
         } else {
             let expanded = expand_tilde(clean_arg);
             if expanded.is_dir() || clean_arg.ends_with(['/', '\\']) {
@@ -66,7 +67,8 @@ impl App {
                 );
             }
             Err(err) => {
-                self.state.notify(NotificationKind::Error, "Export Failed", err);
+                self.state
+                    .notify(NotificationKind::Error, "Export Failed", err);
             }
         }
     }
@@ -155,7 +157,8 @@ impl App {
                 );
             }
             Err(err) => {
-                self.state.notify(NotificationKind::Error, "Import Failed", err);
+                self.state
+                    .notify(NotificationKind::Error, "Import Failed", err);
             }
         }
     }

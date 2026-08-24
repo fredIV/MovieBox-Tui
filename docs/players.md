@@ -11,12 +11,30 @@ builds the exact command; `tui/app/playback.rs` spawns it.
 - Linux: mpv, then VLC (probing Native `$PATH`, Flathub/Flatpak user & system exports `org.videolan.VLC` / `io.mpv.Mpv`, Snap `/snap/bin/*`, and `flatpak run`).
 - Windows: mpv, then VLC (probing `Program Files`, `LOCALAPPDATA\Programs`, `Microsoft\WindowsApps`, Scoop `scoop\shims`, and Chocolatey).
 - Android/Termux: the Android intent fallback is attempted last when `termux-open` or `am` is available.
+- Everywhere: "Copy Stream URL" is always appended last, regardless of platform — see below.
 
 Resolution runs once at startup and is cached (`OnceLock`). A preferred player can be
 forced via `MOVIEBOX_PLAYER` env or `default_player` in config (e.g. `mpv`, `iina`,
-`vlc`, `android`), which reorders the list. Player picker (`Open with`) lists every
-detected player and saves the chosen player as the next default unless
+`vlc`, `android`, `copy-url`), which reorders the list. Player picker (`Open with`) lists
+every detected player and saves the chosen player as the next default unless
 `MOVIEBOX_PLAYER` is set.
+
+## iOS (via SSH)
+
+iOS has no equivalent of Termux — no way to execute an arbitrary compiled binary
+natively. The practical path is SSHing into a machine that's already running the app
+(a home PC, a small server, a VPS) from an iOS SSH client (Blink Shell, Termius, etc.);
+browsing, searching, and downloading all work identically over that session.
+
+For playback, `PlayerKind::CopyUrl` is always present as the last entry in the player
+picker: instead of spawning a process, it writes the resolved stream URL to the
+terminal's clipboard via the OSC 52 escape sequence (`copy_to_clipboard_osc52` in
+`player.rs`) and shows it in a notification. OSC 52 is interpreted by the *terminal
+emulator* holding the session, not the remote shell — so running this on a remote
+server still sets the clipboard on the phone actually driving the SSH session. Paste
+the copied URL into a native iOS video app (Infuse, VLC, nPlayer, ...) to play it.
+Sources whose headers a plain URL can't carry are flagged the same way `supports_headers`
+already flags them for mpv/VLC/IINA — `CopyUrl` never reports supporting headers.
 
 ## Command construction
 
@@ -26,6 +44,7 @@ detected player and saves the chosen player as the next default unless
 | VLC             | `vlc --width=W --height=H --play-and-exit [--start-time=..] [--http-referrer=..] [--http-user-agent=..] [--sub-file=..] <url>`            | Supports start time resume via `--start-time`.                                                         |
 | IINA            | `iina-cli --keep-running --no-stdin --mpv-autofit=.. [--mpv-start=..] --mpv-http-header-fields=.. --mpv-sub-files=.. <url>`               | Uses the bundled `iina-cli`; falls back to `open -a IINA <url>` only if the CLI is absent.             |
 | Android / Proot | `termux-open --chooser --content-type video/* <url>` (or absolute `/system/bin/am start` fallback, ensuring `.so` injections are dropped) | Opens an app chooser on the device. Device-specific chooser behavior should be confirmed for each release. |
+| Copy Stream URL | No process spawned — writes `\x1b]52;c;<base64 url>\x07` to stdout | The iOS-via-SSH fallback. Always available, always last unless picked as `default_player`/`MOVIEBOX_PLAYER=copy-url`. |
 
 Window size is derived from the live terminal size times the font cell size reported
 by the image picker, then clamped to a fixed range.

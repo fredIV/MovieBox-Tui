@@ -164,11 +164,8 @@ async fn test_fourkhdhub_top_rated_ready_populates_sorted_results() {
         },
     ];
 
-    app.handle_action(Action::FourKHdHubTopRatedReady(
-        request_id,
-        results.clone(),
-    ))
-    .await;
+    app.handle_action(Action::FourKHdHubTopRatedReady(request_id, results.clone()))
+        .await;
 
     assert!(!app.state().is_loading);
     assert_eq!(app.state().search_results.len(), 2);

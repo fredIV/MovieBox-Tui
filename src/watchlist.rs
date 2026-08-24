@@ -180,7 +180,9 @@ mod tests {
     #[test]
     fn test_unadd_removal() {
         let mut manager = WatchlistManager::default();
-        manager.items.push(dummy_item("moviebox", "mb_1", "Dune", 1, "2021"));
+        manager
+            .items
+            .push(dummy_item("moviebox", "mb_1", "Dune", 1, "2021"));
         manager
             .items
             .push(dummy_item("moviebox", "mb_2", "Arrival", 1, "2016"));
@@ -207,7 +209,9 @@ mod tests {
         let path = temp_dir.join("watchlist.json");
 
         let mut manager = WatchlistManager::default();
-        manager.items.push(dummy_item("moviebox", "mb_1", "Dune", 1, "2021"));
+        manager
+            .items
+            .push(dummy_item("moviebox", "mb_1", "Dune", 1, "2021"));
         manager.save_to_path(&path);
 
         let loaded = WatchlistManager::load_from_path(&path);
@@ -219,10 +223,8 @@ mod tests {
 
     #[test]
     fn test_corrupt_file_recovery() {
-        let temp_dir = std::env::temp_dir().join(format!(
-            "mb_test_watchlist_{}_corrupt",
-            std::process::id()
-        ));
+        let temp_dir =
+            std::env::temp_dir().join(format!("mb_test_watchlist_{}_corrupt", std::process::id()));
         std::fs::create_dir_all(&temp_dir).unwrap();
         let path = temp_dir.join("watchlist.json");
         std::fs::write(&path, "not valid json").unwrap();
@@ -237,11 +239,17 @@ mod tests {
     #[test]
     fn test_import_merge_skips_existing_and_adds_new() {
         let mut manager = WatchlistManager::default();
-        manager.items.push(dummy_item("moviebox", "mb_1", "Dune", 1, "2021"));
+        manager
+            .items
+            .push(dummy_item("moviebox", "mb_1", "Dune", 1, "2021"));
 
         let mut incoming = WatchlistManager::default();
-        incoming.items.push(dummy_item("moviebox", "mb_1", "Dune", 1, "2021"));
-        incoming.items.push(dummy_item("moviebox", "mb_2", "Arrival", 1, "2016"));
+        incoming
+            .items
+            .push(dummy_item("moviebox", "mb_1", "Dune", 1, "2021"));
+        incoming
+            .items
+            .push(dummy_item("moviebox", "mb_2", "Arrival", 1, "2016"));
 
         let added = manager.import_merge(&incoming);
         assert_eq!(added, 1);

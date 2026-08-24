@@ -296,8 +296,7 @@ impl App {
                 self.action_sender.send(Action::AddonInputToggle(true)).ok();
             }
             AddonManagerRow::Curated(index) => {
-                if let Some((_, url)) =
-                    crate::providers::addons::models::CURATED_ADDONS.get(index)
+                if let Some((_, url)) = crate::providers::addons::models::CURATED_ADDONS.get(index)
                 {
                     self.action_sender
                         .send(Action::AddonAddManifest(url.to_string()))

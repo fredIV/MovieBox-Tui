@@ -344,54 +344,54 @@ impl DhakaFlixClient {
             match self.client.post(&api_url).json(&body).send().await {
                 Ok(resp) => match resp.json::<serde_json::Value>().await {
                     Ok(json) => {
-                    if let Some(items_arr) = json.get("items").and_then(|v| v.as_array()) {
-                        for item in items_arr {
-                            if let (Some(item_href), Some(size)) = (
-                                item.get("href").and_then(|v| v.as_str()),
-                                item.get("size").and_then(|v| v.as_u64()),
-                            ) {
-                                let filename = item_href
-                                    .split('/')
-                                    .next_back()
-                                    .unwrap_or("Unknown")
-                                    .to_string();
-                                let filename_decoded =
-                                    percent_encoding::percent_decode_str(&filename)
-                                        .decode_utf8_lossy()
+                        if let Some(items_arr) = json.get("items").and_then(|v| v.as_array()) {
+                            for item in items_arr {
+                                if let (Some(item_href), Some(size)) = (
+                                    item.get("href").and_then(|v| v.as_str()),
+                                    item.get("size").and_then(|v| v.as_u64()),
+                                ) {
+                                    let filename = item_href
+                                        .split('/')
+                                        .next_back()
+                                        .unwrap_or("Unknown")
                                         .to_string();
+                                    let filename_decoded =
+                                        percent_encoding::percent_decode_str(&filename)
+                                            .decode_utf8_lossy()
+                                            .to_string();
 
-                                let f_lower = filename_decoded.to_lowercase();
-                                if !f_lower.ends_with(".mkv")
-                                    && !f_lower.ends_with(".mp4")
-                                    && !f_lower.ends_with(".avi")
-                                    && !f_lower.ends_with(".webm")
-                                {
-                                    continue;
+                                    let f_lower = filename_decoded.to_lowercase();
+                                    if !f_lower.ends_with(".mkv")
+                                        && !f_lower.ends_with(".mp4")
+                                        && !f_lower.ends_with(".avi")
+                                        && !f_lower.ends_with(".webm")
+                                    {
+                                        continue;
+                                    }
+
+                                    let quality = detect_quality(&filename_decoded);
+                                    let language = detect_language(&filename_decoded);
+                                    let codec = detect_codec(&filename_decoded);
+
+                                    releases.push(Release {
+                                        provider: ProviderKind::BdixDhakaFlix,
+                                        filename: filename_decoded,
+                                        quality,
+                                        codec,
+                                        language,
+                                        size_bytes: Some(size),
+                                        season: None,
+                                        episode: None,
+                                        mirrors: vec![crate::providers::models::SourceMirror {
+                                            label: "DhakaFlix".to_string(),
+                                            resolver_url: format!("{}{}", base_url, item_href),
+                                            headers: vec![],
+                                            direct_file: true,
+                                        }],
+                                    });
                                 }
-
-                                let quality = detect_quality(&filename_decoded);
-                                let language = detect_language(&filename_decoded);
-                                let codec = detect_codec(&filename_decoded);
-
-                                releases.push(Release {
-                                    provider: ProviderKind::BdixDhakaFlix,
-                                    filename: filename_decoded,
-                                    quality,
-                                    codec,
-                                    language,
-                                    size_bytes: Some(size),
-                                    season: None,
-                                    episode: None,
-                                    mirrors: vec![crate::providers::models::SourceMirror {
-                                        label: "DhakaFlix".to_string(),
-                                        resolver_url: format!("{}{}", base_url, item_href),
-                                        headers: vec![],
-                                        direct_file: true,
-                                    }],
-                                });
                             }
                         }
-                    }
                     }
                     Err(error) => {
                         log::warn!(

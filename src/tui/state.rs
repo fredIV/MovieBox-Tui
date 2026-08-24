@@ -35,7 +35,9 @@ pub use crate::models::{
     BrowseMetric, BrowseMetrics, BrowsePreset, Notification, NotificationKind, SearchResult,
     SubjectStreamPool,
 };
-pub use crate::service::{caption_options, caption_url_for, stype, subject_id, total_episode_count};
+pub use crate::service::{
+    caption_options, caption_url_for, stype, subject_id, total_episode_count,
+};
 
 pub struct AppState {
     pub active_provider: ProviderKind,

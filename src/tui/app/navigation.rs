@@ -386,6 +386,13 @@ impl App {
         let subject_id = item.subject_id.clone();
         let title = item.title.clone();
 
+        self.state.active_provider = ProviderKind::parse(&item.provider).unwrap_or_else(|| {
+            log::warn!(
+                "unknown continue-watching provider '{}'; defaulting to MovieBox",
+                item.provider
+            );
+            ProviderKind::MovieBox
+        });
         self.state.active_screen = Screen::Details;
         self.state.active_subject_id = Some(subject_id.clone());
         self.state.selected_details = Some(serde_json::json!({

@@ -207,3 +207,31 @@ async fn test_open_favorite_navigates_to_details_screen() {
 
     app.state_mut().favorites.clear();
 }
+
+#[tokio::test]
+async fn test_open_favorite_switches_active_provider_to_items_own_provider() {
+    let mut app = App::new();
+    app.state_mut().favorites.clear();
+    app.state_mut().favorites.items.push(dummy_favorite(
+        "moviebox",
+        "mb_open_provider",
+        "Arrival",
+        1,
+        "2016",
+        5000,
+    ));
+
+    // Simulate having a different provider active (e.g. the user left the
+    // app on 4KHDHub) when opening a MovieBox item from the Favorites row.
+    app.state_mut().active_provider = ProviderKind::FourKHdHub;
+    app.state_mut().active_screen = Screen::Home;
+    app.handle_action(Action::OpenFavorite(0)).await;
+
+    assert_eq!(app.state().active_provider, ProviderKind::MovieBox);
+    assert_eq!(
+        app.state().active_subject_id.as_deref(),
+        Some("mb_open_provider")
+    );
+
+    app.state_mut().favorites.clear();
+}

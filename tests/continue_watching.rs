@@ -1,4 +1,5 @@
 use moviebox_tui::history::WatchHistoryItem;
+use moviebox_tui::providers::models::ProviderKind;
 use moviebox_tui::tui::action::Action;
 use moviebox_tui::tui::app::App;
 use moviebox_tui::tui::state::Screen;
@@ -80,6 +81,29 @@ async fn test_open_continue_watching_navigates_to_details_screen() {
 
     assert_eq!(app.state().active_screen, Screen::Details);
     assert_eq!(app.state().active_subject_id.as_deref(), Some("mb_open"));
+
+    app.state_mut().history.clear();
+}
+
+#[tokio::test]
+async fn test_open_continue_watching_switches_active_provider_to_items_own_provider() {
+    let mut app = App::new();
+    app.state_mut().history.clear();
+    let mut item = in_progress_item("mb_open_provider", "Arrival", 1, 5000);
+    item.provider = "moviebox".to_string();
+    app.state_mut().history.recent.push(item);
+
+    // Simulate having a different provider active (e.g. the user left the
+    // app on 4KHDHub) when opening a MovieBox item from Continue Watching.
+    app.state_mut().active_provider = ProviderKind::FourKHdHub;
+    app.state_mut().active_screen = Screen::Home;
+    app.handle_action(Action::OpenContinueWatching(0)).await;
+
+    assert_eq!(app.state().active_provider, ProviderKind::MovieBox);
+    assert_eq!(
+        app.state().active_subject_id.as_deref(),
+        Some("mb_open_provider")
+    );
 
     app.state_mut().history.clear();
 }

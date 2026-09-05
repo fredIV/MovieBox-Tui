@@ -765,8 +765,9 @@ impl App {
                     self.state.player_picker_popup = false;
                     self.state.is_download_subtitle_popup = false;
                     self.state.subtitle_popup = true;
+                    let default_idx = crate::service::default_subtitle_index(&options);
                     self.state.subtitle_list = options;
-                    self.state.subtitle_list_state.select(Some(0));
+                    self.state.subtitle_list_state.select(Some(default_idx));
                     self.state.pending_play_link = Some(link);
                     self.state.pending_open_with = open_with;
                 } else {
@@ -788,8 +789,9 @@ impl App {
                     self.state.player_picker_popup = false;
                     self.state.subtitle_popup = false;
                     self.state.is_download_subtitle_popup = true;
+                    let default_idx = crate::service::default_subtitle_index(&options);
                     self.state.subtitle_list = options;
-                    self.state.subtitle_list_state.select(Some(0));
+                    self.state.subtitle_list_state.select(Some(default_idx));
                 } else {
                     self.action_sender.send(Action::DownloadStream(None)).ok();
                 }

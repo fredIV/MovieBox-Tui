@@ -267,6 +267,14 @@ fn mpv_command(
         command.arg("--idle=no").arg("--keep-open=no");
     }
 
+    // Default to English for both tracks when the media has multiple
+    // embedded options. Both ISO 639 forms are listed since containers are
+    // inconsistent about which one they tag tracks with; mpv/IINA take the
+    // first match in this priority list and fall back to the track's own
+    // default flag if nothing matches.
+    command.arg(format!("{prefix}alang=eng,en"));
+    command.arg(format!("{prefix}slang=eng,en"));
+
     if let Some(start) = resume_seconds {
         if start > 0 {
             command.arg(format!("{prefix}start={start}"));
@@ -416,6 +424,12 @@ fn vlc_command(
     // to give up rather than retry, which surfaces as the window closing
     // outright mid-scrub. This tells it to reconnect instead.
     command.arg("--http-reconnect");
+    // Default to English for both tracks when the media has multiple
+    // embedded options, matching the mpv/IINA behavior above. Both ISO 639
+    // forms are listed since containers are inconsistent about which one
+    // they tag tracks with.
+    command.arg("--audio-language=eng,en");
+    command.arg("--sub-language=eng,en");
 
     if let Some((port, password)) = vlc_status {
         command
@@ -775,6 +789,47 @@ mod tests {
             PathBuf::from("/home/user/.local/share/moviebox-tui/playback/moviebox_123_1_1.json");
         let opts = format_mpv_script_opts("moviebox", "123", 1, 1, &unix_path);
         assert!(opts.contains("moviebox-state_file=/home/user/.local/share/moviebox-tui/playback/moviebox_123_1_1.json"));
+    }
+
+    #[test]
+    fn test_mpv_command_defaults_to_english_audio_and_subtitles() {
+        let command = mpv_command(
+            "http://example.com/x.mp4",
+            None,
+            &[],
+            false,
+            None,
+            None,
+            None,
+        );
+        let args: Vec<_> = command.get_args().collect();
+        assert!(args.iter().any(|a| *a == "--alang=eng,en"));
+        assert!(args.iter().any(|a| *a == "--slang=eng,en"));
+    }
+
+    #[test]
+    fn test_iina_passthrough_defaults_to_english_audio_and_subtitles() {
+        let command = mpv_command(
+            "http://example.com/x.mp4",
+            None,
+            &[],
+            true,
+            None,
+            None,
+            None,
+        );
+        let args: Vec<_> = command.get_args().collect();
+        assert!(args.iter().any(|a| *a == "--mpv-alang=eng,en"));
+        assert!(args.iter().any(|a| *a == "--mpv-slang=eng,en"));
+    }
+
+    #[test]
+    fn test_vlc_command_defaults_to_english_audio_and_subtitles() {
+        let command: std::process::Command =
+            vlc_command("http://example.com/x.mp4", None, &[], None, None, None);
+        let args: Vec<_> = command.get_args().collect();
+        assert!(args.iter().any(|a| *a == "--audio-language=eng,en"));
+        assert!(args.iter().any(|a| *a == "--sub-language=eng,en"));
     }
 
     #[test]

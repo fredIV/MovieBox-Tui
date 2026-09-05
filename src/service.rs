@@ -557,6 +557,16 @@ pub fn caption_options(payload: &serde_json::Value) -> Vec<(String, String)> {
     options
 }
 
+/// Index into a `caption_options()` list to select by default. Prefers
+/// English when it's one of the available tracks; otherwise falls back to
+/// "None" (index 0), matching the previous default.
+pub fn default_subtitle_index(options: &[(String, String)]) -> usize {
+    options
+        .iter()
+        .position(|(name, _)| name.to_ascii_lowercase().contains("english"))
+        .unwrap_or(0)
+}
+
 pub fn caption_url_for(payload: &serde_json::Value, language: &str) -> Option<String> {
     crate::providers::moviebox::adapt::captions_json_to_options(payload)
         .into_iter()
@@ -665,6 +675,34 @@ mod tests {
     #[test]
     fn test_looks_like_subtitle_content_rejects_empty() {
         assert!(!looks_like_subtitle_content(b""));
+    }
+
+    #[test]
+    fn test_default_subtitle_index_picks_english_when_available() {
+        let options = vec![
+            ("None".to_string(), "".to_string()),
+            (
+                "Spanish".to_string(),
+                "https://example.com/es.srt".to_string(),
+            ),
+            (
+                "English".to_string(),
+                "https://example.com/en.srt".to_string(),
+            ),
+        ];
+        assert_eq!(default_subtitle_index(&options), 2);
+    }
+
+    #[test]
+    fn test_default_subtitle_index_falls_back_to_none_without_english() {
+        let options = vec![
+            ("None".to_string(), "".to_string()),
+            (
+                "Spanish".to_string(),
+                "https://example.com/es.srt".to_string(),
+            ),
+        ];
+        assert_eq!(default_subtitle_index(&options), 0);
     }
 
     #[test]

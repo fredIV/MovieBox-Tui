@@ -141,7 +141,9 @@ impl OpenSubtitlesClient {
         }
 
         let payload = self.get("/subtitles", &query).await?;
-        Ok(parse_search_results(&payload))
+        let mut results = parse_search_results(&payload);
+        sort_english_first(&mut results);
+        Ok(results)
     }
 
     /// Resolves a `file_id` from a search result into a temporary (3-hour)
@@ -225,6 +227,15 @@ fn parse_search_results(payload: &serde_json::Value) -> Vec<SubtitleResult> {
         .collect()
 }
 
+/// Stable-sorts English results to the front so it's the default highlighted
+/// pick in the subtitle popup, without hiding any other language's results.
+fn sort_english_first(results: &mut [SubtitleResult]) {
+    results.sort_by_key(|result| {
+        let lang = result.language.to_ascii_lowercase();
+        !(lang == "en" || lang.starts_with("en-"))
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -280,5 +291,36 @@ mod tests {
         let start = Instant::now();
         limiter.wait_turn().await;
         assert!(start.elapsed() >= MIN_REQUEST_INTERVAL);
+    }
+
+    fn result(language: &str, release: &str) -> SubtitleResult {
+        SubtitleResult {
+            file_id: 1,
+            language: language.to_string(),
+            release: release.to_string(),
+        }
+    }
+
+    #[test]
+    fn test_sort_english_first_moves_english_to_front() {
+        let mut results = vec![result("es", "spanish"), result("en", "english")];
+        sort_english_first(&mut results);
+        assert_eq!(results[0].release, "english");
+        assert_eq!(results[1].release, "spanish");
+    }
+
+    #[test]
+    fn test_sort_english_first_matches_regional_variants() {
+        let mut results = vec![result("pt-BR", "brazilian"), result("en-US", "american")];
+        sort_english_first(&mut results);
+        assert_eq!(results[0].release, "american");
+    }
+
+    #[test]
+    fn test_sort_english_first_preserves_order_without_english() {
+        let mut results = vec![result("es", "spanish"), result("fr", "french")];
+        sort_english_first(&mut results);
+        assert_eq!(results[0].release, "spanish");
+        assert_eq!(results[1].release, "french");
     }
 }

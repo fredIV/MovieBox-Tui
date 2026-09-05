@@ -1204,20 +1204,6 @@ impl App {
                 self.state.episode_list_state.select(Some(ep_idx));
 
                 if let Some(dubs) = payload.get("dubs").and_then(|d| d.as_array()) {
-                    let find_by_pattern = |patterns: &[&str]| {
-                        dubs.iter().position(|dub| {
-                            let labels = [
-                                dub.get("title").and_then(|v| v.as_str()),
-                                dub.get("name").and_then(|v| v.as_str()),
-                                dub.get("lanName").and_then(|v| v.as_str()),
-                                dub.get("audioName").and_then(|v| v.as_str()),
-                            ];
-                            let label = labels.into_iter().flatten().collect::<Vec<_>>().join(" ");
-                            let lower = label.to_ascii_lowercase();
-                            patterns.iter().any(|pat| lower.contains(pat))
-                        })
-                    };
-
                     let preferred_idx = if self.state.language_chosen {
                         dubs.iter()
                             .position(|dub| {
@@ -1226,9 +1212,7 @@ impl App {
                             })
                             .unwrap_or(0)
                     } else {
-                        find_by_pattern(&["original", "orig"])
-                            .or_else(|| find_by_pattern(&["english", "eng"]))
-                            .unwrap_or(0)
+                        preferred_dub_index(dubs)
                     };
 
                     self.state.language_list_state.select(Some(preferred_idx));
@@ -2073,5 +2057,78 @@ impl App {
             _ => return None,
         }
         None
+    }
+}
+
+/// Picks which entry in a MovieBox `dubs` array should be selected by
+/// default when the user hasn't already chosen a language for this title.
+/// English is preferred; failing that, the release's original-language
+/// track; failing that, whatever dub happens to be listed first.
+fn preferred_dub_index(dubs: &[serde_json::Value]) -> usize {
+    let matches_pattern = |patterns: &[&str]| {
+        dubs.iter().position(|dub| {
+            let labels = [
+                dub.get("title").and_then(|v| v.as_str()),
+                dub.get("name").and_then(|v| v.as_str()),
+                dub.get("lanName").and_then(|v| v.as_str()),
+                dub.get("audioName").and_then(|v| v.as_str()),
+            ];
+            let label = labels.into_iter().flatten().collect::<Vec<_>>().join(" ");
+            let lower = label.to_ascii_lowercase();
+            // "eng" is deliberately not matched here on its own — it's a
+            // substring of other language names (e.g. "Bengali").
+            patterns.iter().any(|pat| lower.contains(pat))
+        })
+    };
+
+    matches_pattern(&["english"])
+        .or_else(|| matches_pattern(&["original", "orig"]))
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod dub_preference_tests {
+    use super::preferred_dub_index;
+
+    #[test]
+    fn test_preferred_dub_index_picks_english_over_original() {
+        let dubs = serde_json::json!([
+            { "lanName": "Original (Korean)" },
+            { "lanName": "English" },
+        ]);
+        assert_eq!(preferred_dub_index(dubs.as_array().unwrap()), 1);
+    }
+
+    #[test]
+    fn test_preferred_dub_index_falls_back_to_original_when_no_english() {
+        let dubs = serde_json::json!([
+            { "lanName": "Hindi" },
+            { "lanName": "Original (Korean)" },
+        ]);
+        assert_eq!(preferred_dub_index(dubs.as_array().unwrap()), 1);
+    }
+
+    #[test]
+    fn test_preferred_dub_index_does_not_confuse_bengali_with_english() {
+        // "Bengali" contains the substring "eng" — matching on that
+        // substring (instead of the full word "english") would wrongly
+        // pick it here over the real original-language track.
+        let dubs = serde_json::json!([
+            { "lanName": "Original (Tamil)" },
+            { "lanName": "Bengali" },
+        ]);
+        assert_eq!(preferred_dub_index(dubs.as_array().unwrap()), 0);
+    }
+
+    #[test]
+    fn test_preferred_dub_index_defaults_to_first_when_nothing_matches() {
+        let dubs = serde_json::json!([{ "lanName": "Hindi" }, { "lanName": "Tamil" }]);
+        assert_eq!(preferred_dub_index(dubs.as_array().unwrap()), 0);
+    }
+
+    #[test]
+    fn test_preferred_dub_index_handles_empty_list() {
+        let dubs: Vec<serde_json::Value> = Vec::new();
+        assert_eq!(preferred_dub_index(&dubs), 0);
     }
 }

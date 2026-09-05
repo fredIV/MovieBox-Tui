@@ -2075,8 +2075,8 @@ fn preferred_dub_index(dubs: &[serde_json::Value]) -> usize {
             ];
             let label = labels.into_iter().flatten().collect::<Vec<_>>().join(" ");
             let lower = label.to_ascii_lowercase();
-            // "eng" is deliberately not matched here on its own — it's a
-            // substring of other language names (e.g. "Bengali").
+            // "eng" is deliberately not matched here on its own, since it's
+            // a substring of other language names (e.g. "Bengali").
             patterns.iter().any(|pat| lower.contains(pat))
         })
     };
@@ -2110,7 +2110,7 @@ mod dub_preference_tests {
 
     #[test]
     fn test_preferred_dub_index_does_not_confuse_bengali_with_english() {
-        // "Bengali" contains the substring "eng" — matching on that
+        // "Bengali" contains the substring "eng", so matching on that
         // substring (instead of the full word "english") would wrongly
         // pick it here over the real original-language track.
         let dubs = serde_json::json!([

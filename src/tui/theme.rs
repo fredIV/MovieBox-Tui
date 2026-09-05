@@ -688,7 +688,7 @@ impl Theme {
         }
     }
 
-    /// A monochrome amber CRT terminal — everything in shades of one
+    /// A monochrome amber CRT terminal, everything in shades of one
     /// phosphor color. Error/success deliberately break the monochrome
     /// rule (a shift toward red/lime) since this app leans on those colors
     /// to distinguish real failures and confirmations, not just style.
@@ -743,7 +743,7 @@ impl Theme {
         }
     }
 
-    /// A punchier "80s TV" look — warm cream text on near-black, with
+    /// A punchier "80s TV" look: warm cream text on near-black, with
     /// magenta/cyan/orange accents like VHS color bleed and test-pattern
     /// bars, as a colorful counterpart to `crt_amber`'s single-phosphor look.
     pub fn vhs() -> Self {

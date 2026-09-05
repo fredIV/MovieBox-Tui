@@ -228,7 +228,12 @@ pub(crate) fn generate_client_info_and_ua() -> (String, String) {
         ("M2012K11AG", "Redmi"),
         ("M2007J20CG", "Redmi"),
     ];
-    let version_codes = [50020042, 50020043, 50020044, 50020045, 50020046];
+    // These need to stay roughly in step with the real app's current
+    // version. The backend replaces the resolved stream with an "update
+    // required" notice video for clients reporting a version it considers
+    // too old, and the age of these numbers eventually catches up (last
+    // bumped 2026-09, was 3.0.03.0529.03 / 50020042-46 before).
+    let version_codes = [50020117, 50020118, 50020119, 50020120, 50020121];
     let network_types = ["NETWORK_WIFI", "NETWORK_MOBILE"];
     let timezones = [
         "Asia/Kolkata",
@@ -252,7 +257,7 @@ pub(crate) fn generate_client_info_and_ua() -> (String, String) {
     );
 
     let client_info = format!(
-        r#"{{"package_name":"com.community.oneroom","version_name":"3.0.03.0529.03","version_code":{},"os":"android","os_version":"{}","install_ch":"ps","device_id":"{}","install_store":"ps","gaid":"{}","brand":"{}","model":"{}","system_language":"en","net":"{}","region":"US","timezone":"{}","sp_code":"40401","X-Play-Mode":"2"}}"#,
+        r#"{{"package_name":"com.community.oneroom","version_name":"4.0.01.0813.03","version_code":{},"os":"android","os_version":"{}","install_ch":"ps","device_id":"{}","install_store":"ps","gaid":"{}","brand":"{}","model":"{}","system_language":"en","net":"{}","region":"US","timezone":"{}","sp_code":"40401","X-Play-Mode":"2"}}"#,
         version_code, android.0, device_id, gaid, device.1, device.0, network, timezone
     );
 

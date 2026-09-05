@@ -2,17 +2,46 @@
 
 ## [Unreleased]
 
-### Changed
-- **Seamless Playback Handoff**: Starting new playback while a player is already active no longer shows "Playback already active — stop the current player before starting another"; it now replaces the running session instead. The previous title's watch progress is still reconciled and saved before the new one takes over. Playback still keeps running after quitting the TUI, unchanged.
+## [0.2.0] - 2026-09-05
 
 ### Added
 - **Favorites**:
   - Added a Favorites feature for starring whole movies and series (`src/favorites.rs`, `favorites.json`), independent of watch history and unaffected by `/clear-cache`.
   - Added `*` on the Home screen and `f` / `F` on the Details screen to toggle a title's favorite status, with a `★` indicator on favorited rows and a `[f] Favorite` / `[f] Unfavorite` hint on the Details screen.
-  - Added an arrow-navigable Favorites row on the landing screen (Streaming and Addon modes) showing up to 5 recently-starred titles, with a `+N more — /favorites` overflow link; `Down` from the search bar focuses the row, `Enter` opens the selected title, `Esc` releases focus.
+  - Added an arrow-navigable Favorites row on the landing screen (Streaming and Addon modes) showing up to 5 recently-starred titles, with a `+N more, /favorites` overflow link; `Down` from the search bar focuses the row, `Enter` opens the selected title, `Esc` releases focus.
   - Added the `/favorites` slash command, mirroring `/history`, to load the full starred list into the results view; `*` unstars the selected row there.
   - Added mouse support for the landing Favorites row (select/open rows, open the full list via the overflow line).
   - Extracted cross-provider title-identity matching into `SubjectIdentity` (`src/models.rs`), now shared by watch history and Favorites so remakes, cross-provider duplicates, and movie/series title collisions are deduplicated identically.
+- **Playback & Download Reliability**:
+  - Added automatic fallback to the next available stream in the Streams list when playback fails to start or a download exhausts its own retries, instead of just erroring out. Toggle via `/toggle-source-retry`.
+  - Increased VLC's network caching so a slow or momentarily-dropped connection has more room before giving up.
+- **TMDb-Driven Discovery**:
+  - Added a Trending shelf on the home screen.
+  - Added a "More Like This" popup on the Details screen backed by TMDb's similar-titles data.
+- **Personal Library**:
+  - Added a Watchlist, distinct from Favorites and Continue Watching.
+  - Added a watch stats screen and CSV export of watch history.
+- **Unified Cross-Provider Search**: search now merges and de-duplicates results across every enabled provider (MovieBox, 4KHDHub, BDIX, Addons) into one ranked list instead of searching a single provider at a time.
+- **OpenSubtitles Integration**: `[s]` on the Details screen searches OpenSubtitles by IMDB id (when available) or title/season/episode, and lets you pick a result to use on the next playback launch. Strictly the free, API-key-only path (`MOVIEBOX_OPENSUBTITLES_API_KEY`), no login or billing surface. Results are sorted English-first.
+- **Curated Addon Quick-Add**: the Addons Manager can now install two verified, no-login Stremio addons (OpenSubtitles v3, The Movie Database Addon) with one keypress instead of typing a manifest URL by hand.
+- **In-App Log Viewer**: `/logs` shows the last 200 lines of the current session's log, colored by level.
+- **Settings Dashboard**: `/settings` is a read-only overview of the active provider, toggle states, detected players, download folder, and which API keys are configured.
+- **iOS Support**: added a "Copy Stream URL" player option that copies the resolved stream link to the clipboard over SSH (via the OSC 52 terminal escape sequence) for pasting into a native iOS video app. Always available as the last entry in the player picker.
+- **Android Support**: confirmed and documented existing Termux support; the self-updater already detects Termux and installs the Linux arm64 build, and playback hands off to a real installed player app via an Android intent.
+- **Two New Themes**: CRT Amber (a monochrome amber CRT terminal look) and VHS (a warmer 80s-TV look with magenta/cyan/orange accents), selectable via `/theme` or `MOVIEBOX_THEME`.
+- **English-First Language Defaults**: audio dub selection, MovieBox's subtitle picker, mpv/VLC/IINA's own embedded track selection, and OpenSubtitles search results now all default to English when it's available.
+- Unified the quality/codec/language label formatting across every scraped provider (4KHDHub, BDIX CircleFTP, BDIX DhakaFlix, Addons) to match MovieBox's existing format.
+
+### Changed
+- **Seamless Playback Handoff**: starting new playback while a player is already active no longer shows "Playback already active, stop the current player before starting another"; it now replaces the running session instead. The previous title's watch progress is still reconciled and saved before the new one takes over. Playback still keeps running after quitting the TUI, unchanged.
+- Made the fork fully self-contained from upstream: repository URLs, install scripts, in-app links, and the self-updater's target repo now all point at this fork instead of upstream.
+
+### Fixed
+- VLC could close silently mid-scrub with no log trace; a clean exit that still printed to stderr wasn't being flagged as unexpected. Added `--http-reconnect` and now flag that case too.
+- A signed subtitle URL's query string could be misread as the file extension, causing "Unidentified codec" errors in VLC. Subtitle downloads now parse the extension correctly and validate the content before writing it.
+- MovieBox would sometimes serve an "update required" notice video instead of the real stream once the app's spoofed client version fell too far behind what the backend expects. Bumped it back in step.
+- Opening an item from Continue Watching or Favorites could 404 if a different provider was active at the time, since the details fetch resolved against the wrong provider. Both rows now use the item's own stored provider.
+- mpv, VLC, and IINA showed a garbled string pulled from the stream URL (a signed CDN token, sometimes with a stray `?download`) in the window title instead of the actual title, since none of them were ever told the real one. The title (and season/episode for series) is now passed through explicitly.
 
 ## [0.1.13] - 2026-08-21
 

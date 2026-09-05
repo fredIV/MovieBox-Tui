@@ -19,7 +19,7 @@ fn should_autoplay(completed: bool, was_replaced: bool, exited_cleanly: bool) ->
 /// either a non-zero exit, or a *clean* exit that still printed something to
 /// stderr. The latter matters because `--play-and-exit` can make VLC quit
 /// with status 0 even after an unrecoverable input error (e.g. a dropped
-/// HTTP connection mid-scrub) — that used to look identical to the user
+/// HTTP connection mid-scrub), which used to look identical to the user
 /// just closing the window normally and left no trace anywhere. Excludes a
 /// deliberate replace-kill either way, since that's expected to exit
 /// non-cleanly (or print shutdown noise) as a matter of course.
@@ -29,6 +29,18 @@ fn should_log_unexpected_exit(
     stderr_is_empty: bool,
 ) -> bool {
     !was_replaced && (!exit_success || !stderr_is_empty)
+}
+
+/// The title to hand the player as its window/media title. Without this,
+/// mpv/VLC/IINA fall back to deriving one from the stream URL, which for
+/// these scraped/CDN sources is usually a signed token or resource id
+/// rather than anything resembling the actual title.
+fn display_title_for_player(title: &str, stype: i64, season: usize, episode: usize) -> String {
+    if stype == 2 {
+        format!("{title} - S{season:02}E{episode:02}")
+    } else {
+        title.to_string()
+    }
 }
 
 impl App {
@@ -271,6 +283,10 @@ impl App {
             )
         });
 
+        let display_title = history_item.as_ref().map(|item| {
+            display_title_for_player(&item.title, item.stype, item.season, item.episode)
+        });
+
         let vlc_status_credentials = (kind == crate::tui::state::PlayerKind::Vlc)
             .then(crate::tui::player::generate_vlc_status_credentials)
             .flatten();
@@ -335,6 +351,7 @@ impl App {
                 resume_seconds,
                 tracker_ref,
                 vlc_status_ref,
+                display_title.as_deref(),
             )
             .into();
             command.stdin(std::process::Stdio::null());
@@ -1088,5 +1105,18 @@ mod tests {
         // shutdown noise to stderr; neither is worth logging.
         assert!(!should_log_unexpected_exit(true, false, true));
         assert!(!should_log_unexpected_exit(true, true, false));
+    }
+
+    #[test]
+    fn test_display_title_for_player_movie_uses_plain_title() {
+        assert_eq!(display_title_for_player("Arrival", 1, 0, 0), "Arrival");
+    }
+
+    #[test]
+    fn test_display_title_for_player_series_appends_season_episode() {
+        assert_eq!(
+            display_title_for_player("Severance", 2, 1, 3),
+            "Severance - S01E03"
+        );
     }
 }

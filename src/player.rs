@@ -8,7 +8,7 @@ pub enum PlayerKind {
     Iina,
     Vlc,
     AndroidIntent,
-    /// No local video player at all — e.g. SSH'd in from a phone with no
+    /// No local video player at all, e.g. SSH'd in from a phone with no
     /// native execution possible (iOS has no Termux equivalent). Copies the
     /// resolved stream URL to the terminal's clipboard via the OSC 52
     /// escape sequence instead of spawning anything, so it can be pasted
@@ -76,8 +76,8 @@ pub fn detect() -> Vec<PlayerKind> {
     }
 
     // Always offered last: a genuine local player is always preferable
-    // when one exists (this is never picked as the default — see
-    // `available_players.first()` at the launch site — unless nothing else
+    // when one exists (this is never picked as the default, see
+    // `available_players.first()` at the launch site, unless nothing else
     // was detected), but it should never be unavailable either, since it's
     // the only way to use this app at all over an iOS SSH session.
     players.push(PlayerKind::CopyUrl);
@@ -89,7 +89,7 @@ pub fn detect() -> Vec<PlayerKind> {
 /// sequence. Unlike a native clipboard API, this works over SSH: the
 /// terminal *emulator* on the other end of the connection (not the remote
 /// shell) is what interprets it, so running this on a remote server still
-/// sets the clipboard on the phone/laptop actually driving the session —
+/// sets the clipboard on the phone/laptop actually driving the session,
 /// which is what makes "copy the stream URL" a usable playback path on iOS,
 /// where nothing can execute natively.
 pub fn copy_to_clipboard_osc52(text: &str) {
@@ -123,6 +123,7 @@ pub fn command(
     resume_seconds: Option<u64>,
     tracker: Option<(&str, &str, usize, usize)>,
     vlc_status: Option<(u16, &str)>,
+    title: Option<&str>,
 ) -> Command {
     match kind {
         PlayerKind::Mpv => mpv_command(
@@ -133,13 +134,30 @@ pub fn command(
             window,
             resume_seconds,
             tracker,
+            title,
         ),
-        PlayerKind::Iina => iina_command(url, subtitle, headers, window, resume_seconds, tracker),
-        PlayerKind::Vlc => vlc_command(url, subtitle, headers, window, resume_seconds, vlc_status),
+        PlayerKind::Iina => iina_command(
+            url,
+            subtitle,
+            headers,
+            window,
+            resume_seconds,
+            tracker,
+            title,
+        ),
+        PlayerKind::Vlc => vlc_command(
+            url,
+            subtitle,
+            headers,
+            window,
+            resume_seconds,
+            vlc_status,
+            title,
+        ),
         PlayerKind::AndroidIntent => android_intent_command(url),
         PlayerKind::CopyUrl => unreachable!(
-            "PlayerKind::CopyUrl never spawns a process — launch_player intercepts it \
-             before calling player::command"
+            "PlayerKind::CopyUrl never spawns a process, since launch_player intercepts \
+             it before calling player::command"
         ),
     }
 }
@@ -240,6 +258,7 @@ fn android_intent_command(url: &str) -> Command {
     command
 }
 
+#[allow(clippy::too_many_arguments)]
 fn mpv_command(
     url: &str,
     subtitle: Option<&str>,
@@ -248,6 +267,7 @@ fn mpv_command(
     window: Option<(u32, u32)>,
     resume_seconds: Option<u64>,
     tracker: Option<(&str, &str, usize, usize)>,
+    title: Option<&str>,
 ) -> Command {
     let fallback = if cfg!(target_os = "windows") {
         "mpv.exe"
@@ -274,6 +294,13 @@ fn mpv_command(
     // default flag if nothing matches.
     command.arg(format!("{prefix}alang=eng,en"));
     command.arg(format!("{prefix}slang=eng,en"));
+
+    // Without this, mpv/IINA derive the displayed title from the stream URL
+    // itself, which for these scraped/CDN sources is often a signed token
+    // or resource id rather than anything resembling the actual title.
+    if let Some(title) = title {
+        command.arg(format!("{prefix}force-media-title={title}"));
+    }
 
     if let Some(start) = resume_seconds {
         if start > 0 {
@@ -325,6 +352,7 @@ fn iina_command(
     window: Option<(u32, u32)>,
     resume_seconds: Option<u64>,
     tracker: Option<(&str, &str, usize, usize)>,
+    title: Option<&str>,
 ) -> Command {
     let configured = configured_executable("MOVIEBOX_IINA_PATH");
     let cli_global = std::path::Path::new("/Applications/IINA.app/Contents/MacOS/iina-cli");
@@ -358,6 +386,7 @@ fn iina_command(
         window,
         resume_seconds,
         tracker,
+        title,
     );
     for arg in mpv.get_args() {
         command.arg(arg);
@@ -373,6 +402,7 @@ fn iina_command(
     window: Option<(u32, u32)>,
     resume_seconds: Option<u64>,
     tracker: Option<(&str, &str, usize, usize)>,
+    title: Option<&str>,
 ) -> Command {
     mpv_command(
         url,
@@ -382,6 +412,7 @@ fn iina_command(
         window,
         resume_seconds,
         tracker,
+        title,
     )
 }
 
@@ -392,6 +423,7 @@ fn vlc_command(
     window: Option<(u32, u32)>,
     resume_seconds: Option<u64>,
     vlc_status: Option<(u16, &str)>,
+    title: Option<&str>,
 ) -> Command {
     let fallback = if cfg!(target_os = "windows") {
         "vlc.exe"
@@ -430,6 +462,12 @@ fn vlc_command(
     // they tag tracks with.
     command.arg("--audio-language=eng,en");
     command.arg("--sub-language=eng,en");
+    // Without this, VLC derives the window title from the stream URL
+    // itself, which for these scraped/CDN sources is often a signed token
+    // or resource id rather than anything resembling the actual title.
+    if let Some(title) = title {
+        command.arg(format!("--meta-title={title}"));
+    }
 
     if let Some((port, password)) = vlc_status {
         command
@@ -801,6 +839,7 @@ mod tests {
             None,
             None,
             None,
+            None,
         );
         let args: Vec<_> = command.get_args().collect();
         assert!(args.iter().any(|a| *a == "--alang=eng,en"));
@@ -817,6 +856,7 @@ mod tests {
             None,
             None,
             None,
+            None,
         );
         let args: Vec<_> = command.get_args().collect();
         assert!(args.iter().any(|a| *a == "--mpv-alang=eng,en"));
@@ -824,9 +864,68 @@ mod tests {
     }
 
     #[test]
+    fn test_mpv_command_sets_force_media_title_when_provided() {
+        let command = mpv_command(
+            "http://example.com/eybcdwYp?download",
+            None,
+            &[],
+            false,
+            None,
+            None,
+            None,
+            Some("Arrival"),
+        );
+        let args: Vec<_> = command.get_args().collect();
+        assert!(args.iter().any(|a| *a == "--force-media-title=Arrival"));
+    }
+
+    #[test]
+    fn test_mpv_command_omits_force_media_title_when_absent() {
+        let command = mpv_command(
+            "http://example.com/x.mp4",
+            None,
+            &[],
+            false,
+            None,
+            None,
+            None,
+            None,
+        );
+        let args: Vec<_> = command.get_args().collect();
+        assert!(
+            !args
+                .iter()
+                .any(|a| a.to_string_lossy().contains("force-media-title"))
+        );
+    }
+
+    #[test]
+    fn test_iina_passthrough_sets_force_media_title_when_provided() {
+        let command = mpv_command(
+            "http://example.com/eybcdwYp?download",
+            None,
+            &[],
+            true,
+            None,
+            None,
+            None,
+            Some("Arrival"),
+        );
+        let args: Vec<_> = command.get_args().collect();
+        assert!(args.iter().any(|a| *a == "--mpv-force-media-title=Arrival"));
+    }
+
+    #[test]
     fn test_vlc_command_defaults_to_english_audio_and_subtitles() {
-        let command: std::process::Command =
-            vlc_command("http://example.com/x.mp4", None, &[], None, None, None);
+        let command: std::process::Command = vlc_command(
+            "http://example.com/x.mp4",
+            None,
+            &[],
+            None,
+            None,
+            None,
+            None,
+        );
         let args: Vec<_> = command.get_args().collect();
         assert!(args.iter().any(|a| *a == "--audio-language=eng,en"));
         assert!(args.iter().any(|a| *a == "--sub-language=eng,en"));
@@ -834,18 +933,66 @@ mod tests {
 
     #[test]
     fn test_vlc_command_sets_higher_network_caching() {
-        let command: std::process::Command =
-            vlc_command("http://example.com/x.mp4", None, &[], None, None, None);
+        let command: std::process::Command = vlc_command(
+            "http://example.com/x.mp4",
+            None,
+            &[],
+            None,
+            None,
+            None,
+            None,
+        );
         let args: Vec<_> = command.get_args().collect();
         assert!(args.iter().any(|a| *a == "--network-caching=3000"));
     }
 
     #[test]
     fn test_vlc_command_reconnects_dropped_http_streams() {
-        let command: std::process::Command =
-            vlc_command("http://example.com/x.mp4", None, &[], None, None, None);
+        let command: std::process::Command = vlc_command(
+            "http://example.com/x.mp4",
+            None,
+            &[],
+            None,
+            None,
+            None,
+            None,
+        );
         let args: Vec<_> = command.get_args().collect();
         assert!(args.iter().any(|a| *a == "--http-reconnect"));
+    }
+
+    #[test]
+    fn test_vlc_command_sets_meta_title_when_provided() {
+        let command: std::process::Command = vlc_command(
+            "http://example.com/eybcdwYp?download",
+            None,
+            &[],
+            None,
+            None,
+            None,
+            Some("Arrival - S01E01"),
+        );
+        let args: Vec<_> = command.get_args().collect();
+        assert!(args.iter().any(|a| *a == "--meta-title=Arrival - S01E01"));
+    }
+
+    #[test]
+    fn test_vlc_command_omits_meta_title_when_absent() {
+        let command: std::process::Command = vlc_command(
+            "http://example.com/x.mp4",
+            None,
+            &[],
+            None,
+            None,
+            None,
+            None,
+        );
+        let args: Vec<_> = command.get_args().collect();
+        assert!(
+            !args
+                .iter()
+                .any(|a| a.to_string_lossy().contains("meta-title"))
+        );
     }
 
     #[test]

@@ -4,6 +4,7 @@
 
 ### Added
 - **Choose where downloads go**: pressing `d` now asks where to save, with the default folder filled in. The chosen folder is remembered per title.
+- **Whole-file loading while you watch**: VLC, mpv and IINA now play through a local relay that copies the full file to disk during playback and deletes it when the player closes. Set `MOVIEBOX_NO_STREAM_BUFFER=1` to turn it off.
 
 ### Fixed
 - "Copy Stream URL" didn't actually copy anything when run locally in a terminal that doesn't honor the OSC 52 escape sequence (e.g. the plain Windows console host outside Windows Terminal). It now uses a real native clipboard write for a local session, falling back to OSC 52 only when it detects an actual SSH session.
@@ -11,6 +12,7 @@
 - MovieBox movies played a short "update the app" placeholder clip instead of the film, because its resource listing now returns that clip for every title. Real files are now read from the subject details, placeholder clips are never offered as streams, and a title with nothing real to play says so instead of a generic "no streams" error. Series episodes can't be played while MovieBox keeps serving the placeholder for them.
 - MovieBox's homepage and Browse rows were full of India-made and Hindi-dubbed titles (the dubs showed up as ordinary titles because the `[Hindi]` tag is stripped for display), and the spoofed region setting no longer changed that. India-made and Indian-language-dubbed titles are now filtered out of the homepage, Browse, and the cached copy, TMDb Trending skips films originally in an Indian language, and the default spoofed IP range is now a US one (`MOVIEBOX_IP_REGION=in` restores the India range).
 - A download that failed partway often started again from zero. A stalled or refused request in a parallel download deleted every saved segment, the four-retry limit applied even while data was still arriving, servers without an `ETag` lost their partial file on the next attempt, and the automatic source fallback overwrote it. Downloads now continue from where they stopped, after checking the saved data against the file on the server, and fall back to another source only when nothing has been saved.
+- The player could close partway through a title. When the host dropped the connection, VLC could take that for the end of the file and exit. The local relay now retries the host from where it stopped without the player noticing.
 
 ## [0.2.0] - 2026-09-05
 

@@ -928,7 +928,7 @@ async fn remove_segment_files(destination: &Path) {
     let _ = tokio::fs::remove_file(sidecar_path(destination, "assembling")).await;
 }
 
-fn parse_content_range(value: &str) -> Result<(u64, Option<u64>), DownloadError> {
+pub(crate) fn parse_content_range(value: &str) -> Result<(u64, Option<u64>), DownloadError> {
     let value = value
         .strip_prefix("bytes ")
         .ok_or_else(|| DownloadError::InvalidRange(value.into()))?;

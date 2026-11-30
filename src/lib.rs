@@ -10,6 +10,7 @@ pub mod models;
 pub mod opensubtitles;
 pub mod player;
 pub mod providers;
+pub mod relay;
 pub mod service;
 pub mod tmdb;
 pub mod tui;

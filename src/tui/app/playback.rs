@@ -310,6 +310,17 @@ impl App {
                 (rows as u32 * cell_height).clamp(180, 1080),
             )
         });
+        // Desktop players are fed through a local relay that keeps a copy of
+        // the file, so a dropped connection doesn't end playback. TV channels
+        // are live and have no end to copy.
+        let use_relay = crate::relay::enabled()
+            && !self.state.is_tv_mode
+            && matches!(
+                kind,
+                crate::tui::state::PlayerKind::Vlc
+                    | crate::tui::state::PlayerKind::Mpv
+                    | crate::tui::state::PlayerKind::Iina
+            );
         tokio::spawn(async move {
             let mut local_subtitle = subtitle.clone();
             let mut temporary_subtitle = None;
@@ -344,9 +355,27 @@ impl App {
                 .as_ref()
                 .map(|(port, password)| (*port, password.as_str()));
 
+            // Held until the player exits; dropping it deletes the copy.
+            let relay = if use_relay {
+                let buffer_dir = crate::relay::buffer_dir();
+                crate::relay::Relay::start(&link, &headers, &buffer_dir).await
+            } else {
+                None
+            };
+            if let Some(relay) = &relay {
+                let gigabytes = relay.total_bytes() as f64 / 1024.0 / 1024.0 / 1024.0;
+                let status = if relay.keeps_a_copy() {
+                    format!("Loading the whole file ({gigabytes:.1} GB) while you watch.")
+                } else {
+                    "Not enough disk space to load the whole file; reconnecting only.".to_string()
+                };
+                sender.send(Action::SetStatus(status)).ok();
+            }
+            let play_link = relay.as_ref().map_or(link.as_str(), |relay| relay.url());
+
             let mut command: tokio::process::Command = crate::tui::player::command(
                 kind,
-                &link,
+                play_link,
                 local_subtitle.as_deref(),
                 &headers,
                 window,

@@ -107,3 +107,27 @@ ignores it instead of clobbering the flags for the session that's actually playi
 A dropped-without-sending stop channel (e.g. the app quitting while playback is
 active) is deliberately **not** treated as a stop request, so playback keeps running
 after the TUI exits, matching the existing behavior.
+
+## Loading the whole file while you watch
+
+VLC, mpv and IINA are not given the stream URL itself. `relay.rs` serves the
+stream to them from `127.0.0.1` (on a random port, under a random path) while
+copying the whole file to `<cache_dir>/stream_buffer/`.
+
+- A dropped or refused connection to the host is retried by the relay from the
+  byte where it stopped, so the player never sees it. Reading the host directly,
+  a player can take such a drop for the end of the file and close.
+- A seek ahead of what has been copied is fetched from the host directly until
+  the copy catches up.
+- The copy is deleted when the player closes. Leftovers from a crash are removed
+  after 12 hours.
+- The whole file is downloaded even if you stop watching early.
+- If there isn't room for the file, nothing is copied but dropped connections are
+  still retried.
+- Quitting the app while a player is open keeps the process running until the
+  player closes, because it is still feeding it. `Ctrl+C` stops it, and closing
+  the terminal window cuts the stream off.
+- Live and HLS streams, TV channels, "Copy Stream URL" and Android intents are
+  handed the URL as before.
+- Set `MOVIEBOX_NO_STREAM_BUFFER=1` to turn this off.
+

@@ -22,7 +22,7 @@ MovieBox-TUI is designed for fast keyboard navigation with complete mouse suppor
 - **`Tab` / `Shift+Tab`**: Switch details screen panes (Seasons, Episodes, Streams, Overview).
 - **`Enter`**: Play with default player.
 - **`o`**: Open player selection picker for the current stream.
-- **`d`**: Download current episode or full season batch.
+- **`d`**: Download current episode or full season batch (asks where to save first).
 - **`r`**: Refresh search results / stream list.
 - **`*`**: Favorite / unfavorite the selected title on the Home screen.
 - **`f`**: Favorite / unfavorite the open title on the Details screen.
@@ -41,7 +41,7 @@ MovieBox-TUI is designed for fast keyboard navigation with complete mouse suppor
 - **`Ctrl+P` / `/config`**: Open Addon Manager dialog.
 - **`Enter`**: Select title or play resolved stream.
 - **`o`**: Open player selection picker for the stream.
-- **`d`**: Download HTTP stream release.
+- **`d`**: Download HTTP stream release (asks where to save first).
 - **`r`**: Refresh addon catalog search results.
 - **`*`**: Favorite / unfavorite the selected title on the Home screen.
 - **`f`**: Favorite / unfavorite the open title on the Details screen.

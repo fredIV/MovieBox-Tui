@@ -9,6 +9,15 @@ impl App {
     pub(super) async fn handle_key(&mut self, key: KeyEvent) -> Option<()> {
         use crossterm::event::{KeyCode, KeyModifiers};
 
+        // The "save to" prompt takes every key, so typing a path can't set off
+        // shortcuts. Ctrl+C still quits.
+        if self.state.download_prompt.is_some()
+            && !(key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c'))
+        {
+            self.handle_download_prompt_key(key);
+            return None;
+        }
+
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             if let KeyCode::Char('c') = key.code {
                 self.action_sender.send(Action::Quit).ok();
@@ -630,28 +639,8 @@ impl App {
                     KeyCode::BackTab => {
                         self.action_sender.send(Action::BackTabPane).ok();
                     }
-                    KeyCode::Char('y') | KeyCode::Char('Y') => {
-                        if self.state.show_season_download_confirm {
-                            self.action_sender.send(Action::ConfirmDownloadSeason).ok();
-                        } else if self.state.show_episode_download_confirm {
-                            self.action_sender.send(Action::ConfirmDownloadEpisode).ok();
-                        }
-                    }
-                    KeyCode::Char('n') | KeyCode::Char('N') => {
-                        if self.state.show_season_download_confirm {
-                            self.state.show_season_download_confirm = false;
-                        } else if self.state.show_episode_download_confirm {
-                            self.state.show_episode_download_confirm = false;
-                        }
-                    }
                     KeyCode::Esc => {
-                        if self.state.show_season_download_confirm {
-                            self.state.show_season_download_confirm = false;
-                        } else if self.state.show_episode_download_confirm {
-                            self.state.show_episode_download_confirm = false;
-                        } else {
-                            self.action_sender.send(Action::GoBack).ok();
-                        }
+                        self.action_sender.send(Action::GoBack).ok();
                     }
                     KeyCode::Char('q') => {
                         self.action_sender.send(Action::Quit).ok();
@@ -688,38 +677,26 @@ impl App {
                     KeyCode::Char('f') | KeyCode::Char('F') => {
                         if !self.state.subtitle_popup
                             && !self.state.player_picker_popup
-                            && !self.state.show_season_download_confirm
-                            && !self.state.show_episode_download_confirm
                             && self.state.favorites_available()
                         {
                             self.action_sender.send(Action::ToggleFavorite).ok();
                         }
                     }
                     KeyCode::Char('m') | KeyCode::Char('M') => {
-                        if !self.state.subtitle_popup
-                            && !self.state.player_picker_popup
-                            && !self.state.show_season_download_confirm
-                            && !self.state.show_episode_download_confirm
-                        {
+                        if !self.state.subtitle_popup && !self.state.player_picker_popup {
                             self.action_sender.send(Action::ShowSimilarTitles).ok();
                         }
                     }
                     KeyCode::Char('w') | KeyCode::Char('W') => {
                         if !self.state.subtitle_popup
                             && !self.state.player_picker_popup
-                            && !self.state.show_season_download_confirm
-                            && !self.state.show_episode_download_confirm
                             && self.state.watchlist_available()
                         {
                             self.action_sender.send(Action::ToggleWatchlist).ok();
                         }
                     }
                     KeyCode::Char('s') | KeyCode::Char('S') => {
-                        if !self.state.subtitle_popup
-                            && !self.state.player_picker_popup
-                            && !self.state.show_season_download_confirm
-                            && !self.state.show_episode_download_confirm
-                        {
+                        if !self.state.subtitle_popup && !self.state.player_picker_popup {
                             self.action_sender
                                 .send(Action::ShowOpenSubtitlesSearch)
                                 .ok();
@@ -732,37 +709,11 @@ impl App {
                     KeyCode::Down => {
                         self.action_sender.send(Action::MoveDown).ok();
                     }
-                    KeyCode::Left => {
-                        if self.state.show_season_download_confirm {
-                            self.state.season_download_confirm_yes_selected = true;
-                        } else if self.state.show_episode_download_confirm {
-                            self.state.episode_download_confirm_yes_selected = true;
-                        }
-                    }
-                    KeyCode::Right => {
-                        if self.state.show_season_download_confirm {
-                            self.state.season_download_confirm_yes_selected = false;
-                        } else if self.state.show_episode_download_confirm {
-                            self.state.episode_download_confirm_yes_selected = false;
-                        }
-                    }
                     KeyCode::Enter => {
                         let open_with = key
                             .modifiers
                             .contains(crossterm::event::KeyModifiers::SHIFT);
-                        if self.state.show_season_download_confirm {
-                            if self.state.season_download_confirm_yes_selected {
-                                self.action_sender.send(Action::ConfirmDownloadSeason).ok();
-                            } else {
-                                self.state.show_season_download_confirm = false;
-                            }
-                        } else if self.state.show_episode_download_confirm {
-                            if self.state.episode_download_confirm_yes_selected {
-                                self.action_sender.send(Action::ConfirmDownloadEpisode).ok();
-                            } else {
-                                self.state.show_episode_download_confirm = false;
-                            }
-                        } else if self.state.subtitle_popup
+                        if self.state.subtitle_popup
                             || self.state.player_picker_popup
                             || self.state.is_download_subtitle_popup
                         {

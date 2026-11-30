@@ -16,8 +16,7 @@ impl App {
         self.state.pending_open_with = false;
         self.state.subtitle_list.clear();
         self.state.subtitle_list_state.select(None);
-        self.state.show_season_download_confirm = false;
-        self.state.show_episode_download_confirm = false;
+        self.state.download_prompt = None;
         self.state.is_resolving_playback = false;
         self.state.tv_input_active = false;
         self.state.tv_input_buffer.clear();

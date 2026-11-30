@@ -119,23 +119,21 @@ pub fn picker(
     );
 }
 
-pub fn confirmation(
+/// The prompt shown before a download: what is being saved, and an editable
+/// folder to save it in.
+pub fn path_prompt(
     frame: &mut Frame,
     area: Rect,
     title: &str,
     summary: &[Line<'_>],
-    confirm_selected: bool,
+    prompt: &crate::tui::state::DownloadPrompt,
     theme: &Theme,
     basic_terminal: bool,
 ) {
-    let content_width = summary.iter().map(Line::width).max().unwrap_or(0).max(36);
-    let popup = centered(
-        area,
-        content_width.saturating_add(4) as u16,
-        summary.len() as u16 + 4,
-        36,
-        64,
-    );
+    let desired_width = crate::tui::text::width(&prompt.input)
+        .saturating_add(6)
+        .clamp(60, 90) as u16;
+    let popup = centered(area, desired_width, summary.len() as u16 + 6, 40, 90);
     clear_modal_area(frame, area, popup, theme);
 
     let block = Block::default()
@@ -150,58 +148,67 @@ pub fn confirmation(
         Constraint::Length(summary.len() as u16),
         Constraint::Length(1),
         Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Length(1),
     ])
     .split(inner);
+
     frame.render_widget(
         Paragraph::new(summary.to_vec()).alignment(Alignment::Center),
         sections[0],
     );
-
-    let selected_style = selection_style(theme, basic_terminal);
-    let actions = Line::from(vec![
-        Span::styled(
-            " Download ",
-            if confirm_selected {
-                selected_style
-            } else {
-                theme.text_dim
-            },
-        ),
-        Span::raw("    "),
-        Span::styled(
-            " Cancel ",
-            if confirm_selected {
-                theme.text_dim
-            } else {
-                selected_style
-            },
-        ),
-    ]);
     frame.render_widget(
-        Paragraph::new(actions).alignment(Alignment::Center),
+        Paragraph::new(Line::from(Span::styled(" Save to folder:", theme.sapphire))),
         sections[1],
     );
-    let footer = if sections[2].width < 44 {
-        Line::from(vec![
-            key_hint("←→", "Choose", theme),
-            Span::raw(" "),
-            key_hint("Enter", "OK", theme),
-            Span::raw(" "),
-            key_hint("Esc", "Back", theme),
-        ])
-    } else {
-        Line::from(vec![
-            key_hint("←→", "Choose", theme),
-            Span::raw("  "),
-            key_hint("Enter", "Confirm", theme),
-            Span::raw("  "),
-            key_hint("Esc", "Back", theme),
-        ])
-    };
+
+    let columns = sections[2].width.saturating_sub(2) as usize;
+    let (before, under, after) = input_window(&prompt.input, prompt.cursor, columns);
     frame.render_widget(
-        Paragraph::new(footer).alignment(Alignment::Center),
+        Paragraph::new(Line::from(vec![
+            Span::raw(" "),
+            Span::styled(before, theme.text),
+            Span::styled(under, theme.text.add_modifier(Modifier::REVERSED)),
+            Span::styled(after, theme.text),
+        ])),
         sections[2],
     );
+
+    if let Some(error) = &prompt.error {
+        let message = crate::tui::text::truncate_width(error, columns);
+        frame.render_widget(
+            Paragraph::new(Line::from(Span::styled(format!(" {message}"), theme.error))),
+            sections[3],
+        );
+    }
+
+    let footer = Line::from(vec![
+        key_hint("Enter", "Download", theme),
+        Span::raw("  "),
+        key_hint("Esc", "Cancel", theme),
+        Span::raw("  "),
+        key_hint("Ctrl+U", "Clear", theme),
+    ]);
+    frame.render_widget(
+        Paragraph::new(footer).alignment(Alignment::Center),
+        sections[4],
+    );
+}
+
+/// The part of `input` that fits in `columns` while keeping the cursor visible,
+/// split into the text before it, the character under it, and the text after.
+fn input_window(input: &str, cursor: usize, columns: usize) -> (String, String, String) {
+    let characters: Vec<char> = input.chars().collect();
+    let cursor = cursor.min(characters.len());
+    let start = (cursor + 1).saturating_sub(columns.max(1));
+    let end = (start + columns.max(1)).min(characters.len());
+    let before = characters[start..cursor].iter().collect();
+    let under = characters.get(cursor).copied().unwrap_or(' ').to_string();
+    let after = characters
+        .get(cursor + 1..end.max(cursor + 1).min(characters.len()))
+        .map(|rest| rest.iter().collect())
+        .unwrap_or_default();
+    (before, under, after)
 }
 
 pub fn notifications(
@@ -422,6 +429,16 @@ pub fn update_modal_layout(area: Rect, notes: &str) -> UpdateModalLayout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_input_window_keeps_the_cursor_in_view() {
+        let parts = |a: &str, b: &str, c: &str| (a.to_string(), b.to_string(), c.to_string());
+        assert_eq!(input_window("abc", 3, 10), parts("abc", " ", ""));
+        assert_eq!(input_window("abc", 1, 10), parts("a", "b", "c"));
+        assert_eq!(input_window("abcdefgh", 8, 4), parts("fgh", " ", ""));
+        assert_eq!(input_window("abcdefgh", 0, 4), parts("", "a", "bcd"));
+        assert_eq!(input_window("", 0, 4), parts("", " ", ""));
+    }
 
     #[test]
     fn test_update_modal_mouse_hitbox_matches_rendered_geometry() {

@@ -21,6 +21,11 @@ impl App {
     }
 
     fn handle_overlay_mouse(&mut self, col: u16, row: u16, area: Rect) -> bool {
+        // The "save to" prompt is keyboard-only; clicks must not reach what's behind it.
+        if self.state.download_prompt.is_some() {
+            return true;
+        }
+
         if self.state.show_theme_popup {
             let items = crate::tui::theme::AVAILABLE_THEMES;
             match hit_test_centered_picker(area, col, row, 40, items.len(), 30, 60) {
@@ -224,42 +229,6 @@ impl App {
                     self.state.opensubtitles_popup = false;
                     self.state.opensubtitles_list_state.select(None);
                 }
-            }
-            return true;
-        }
-
-        if self.state.show_season_download_confirm {
-            let popup = crate::tui::overlay::centered(area, 40, 6, 36, 64);
-            if popup.contains(ratatui::layout::Position::new(col, row)) {
-                let action_y = popup.y + 3;
-                if row == action_y {
-                    let mid_x = popup.x + popup.width / 2;
-                    if col < mid_x {
-                        self.action_sender.send(Action::ConfirmDownloadSeason).ok();
-                    } else {
-                        self.state.show_season_download_confirm = false;
-                    }
-                }
-            } else {
-                self.state.show_season_download_confirm = false;
-            }
-            return true;
-        }
-
-        if self.state.show_episode_download_confirm {
-            let popup = crate::tui::overlay::centered(area, 40, 6, 36, 64);
-            if popup.contains(ratatui::layout::Position::new(col, row)) {
-                let action_y = popup.y + 3;
-                if row == action_y {
-                    let mid_x = popup.x + popup.width / 2;
-                    if col < mid_x {
-                        self.action_sender.send(Action::ConfirmDownloadEpisode).ok();
-                    } else {
-                        self.state.show_episode_download_confirm = false;
-                    }
-                }
-            } else {
-                self.state.show_episode_download_confirm = false;
             }
             return true;
         }

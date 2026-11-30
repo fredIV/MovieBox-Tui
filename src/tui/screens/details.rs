@@ -1286,48 +1286,40 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &mut AppState, theme: &Theme) 
         );
     }
 
-    if state.show_season_download_confirm {
-        let season_idx = state.selected_season;
-        let eps_count = if season_idx > 0 && season_idx <= state.available_episode_numbers.len() {
-            state.available_episode_numbers[season_idx - 1].len()
+    if let Some(prompt) = &state.download_prompt {
+        let season = state.selected_season;
+        let mut summary = Vec::new();
+        let title = if prompt.season {
+            let episodes = state
+                .available_seasons
+                .iter()
+                .position(|s| s.get("se").and_then(|v| v.as_u64()) == Some(season as u64))
+                .and_then(|index| state.available_episode_numbers.get(index))
+                .map_or(0, Vec::len);
+            summary.push(Line::from(format!("Season {season} · {episodes} episodes")));
+            "Download season"
         } else {
-            0
-        };
-        crate::tui::overlay::confirmation(
-            frame,
-            area,
-            "Download season",
-            &[
-                Line::from(format!("Season {season_idx}")),
-                Line::from(format!("{eps_count} episodes")),
-            ],
-            state.season_download_confirm_yes_selected,
-            theme,
-            state.basic_terminal,
-        );
-    } else if state.show_episode_download_confirm {
-        let season_idx = state.selected_season;
-        let ep_idx = state.selected_episode;
-        let mut summary = if type_val == 2 {
-            vec![Line::from(format!(
-                "Season {season_idx} · Episode {ep_idx}"
-            ))]
-        } else {
-            vec![Line::from("Download this movie")]
-        };
-        if let Some(stream) = selected_stream_summary(state) {
-            summary.push(Line::from(stream));
-        }
-        crate::tui::overlay::confirmation(
-            frame,
-            area,
+            if type_val == 2 {
+                summary.push(Line::from(format!(
+                    "Season {season} · Episode {}",
+                    state.selected_episode
+                )));
+            }
+            if let Some(stream) = selected_stream_summary(state) {
+                summary.push(Line::from(stream));
+            }
             if type_val == 2 {
                 "Download episode"
             } else {
                 "Download movie"
-            },
+            }
+        };
+        crate::tui::overlay::path_prompt(
+            frame,
+            area,
+            title,
             &summary,
-            state.episode_download_confirm_yes_selected,
+            prompt,
             theme,
             state.basic_terminal,
         );

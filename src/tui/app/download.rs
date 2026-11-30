@@ -1,6 +1,15 @@
 use super::App;
 use crate::providers::models::ProviderKind;
-use crate::tui::{action::Action, overlay::NotificationKind, state::Screen};
+use crate::tui::{
+    action::Action,
+    overlay::NotificationKind,
+    state::{DownloadPrompt, Screen},
+};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use std::path::PathBuf;
+
+/// Retries of the same source allowed in a row without saving anything new.
+const MAX_STALLED_RESUMES: usize = 2;
 
 impl App {
     pub(super) fn resolve_download_base_dir(&self) -> std::path::PathBuf {
@@ -40,6 +49,121 @@ impl App {
         crate::download::safe_file_stem(&readable)
     }
 
+    fn is_series_selected(&self) -> bool {
+        self.state
+            .selected_details
+            .as_ref()
+            .map(crate::tui::state::stype)
+            .is_some_and(|s| s == 2)
+            || !self.state.available_seasons.is_empty()
+    }
+
+    /// "Title", "Title - S01E02", or "Title - S01" for a whole season.
+    fn download_name(&self, whole_season: bool) -> String {
+        let title = self.safe_title_from_details();
+        let season = self.state.selected_season;
+        if whole_season {
+            format!("{title} - S{season:02}")
+        } else if self.is_series_selected() {
+            format!("{title} - S{season:02}E{:02}", self.state.selected_episode)
+        } else {
+            title
+        }
+    }
+
+    /// Where a download goes unless another folder is chosen.
+    fn default_download_folder(&self, series: bool) -> PathBuf {
+        let base = self.resolve_download_base_dir();
+        let title = self.safe_title_from_details();
+        if series {
+            base.join("Series")
+                .join(title)
+                .join(format!("Season {}", self.state.selected_season))
+        } else {
+            base.join("Movies").join(title)
+        }
+    }
+
+    fn download_folder(&self, series: bool) -> PathBuf {
+        self.state
+            .download_folder
+            .clone()
+            .unwrap_or_else(|| self.default_download_folder(series))
+    }
+
+    fn open_download_prompt(&mut self, season: bool) {
+        if self.state.download_progress.is_some() {
+            self.state.notify(
+                NotificationKind::Warning,
+                "Download in progress",
+                "Wait for it to finish, or press x to cancel it.",
+            );
+            return;
+        }
+        let series = season || self.is_series_selected();
+        let folder = crate::download::remembered_folder(&self.download_name(season))
+            .unwrap_or_else(|| self.default_download_folder(series));
+        self.state.download_prompt =
+            Some(DownloadPrompt::new(season, folder.display().to_string()));
+    }
+
+    fn submit_download_prompt(&mut self) {
+        let Some(prompt) = self.state.download_prompt.as_mut() else {
+            return;
+        };
+        let folder = match crate::download::parse_folder_input(&prompt.input) {
+            Ok(folder) => folder,
+            Err(message) => {
+                prompt.error = Some(message.to_string());
+                return;
+            }
+        };
+        if let Err(error) = crate::download::ensure_writable_folder(&folder) {
+            prompt.error = Some(format!("Can't save there: {error}"));
+            return;
+        }
+        let season = prompt.season;
+        self.state.download_prompt = None;
+
+        let series = season || self.is_series_selected();
+        let chosen = (folder != self.default_download_folder(series)).then_some(folder.as_path());
+        crate::download::remember_folder(&self.download_name(season), chosen);
+
+        self.state.download_folder = Some(folder);
+        self.state.download_resume = (0, 0);
+        self.action_sender
+            .send(if season {
+                Action::ConfirmDownloadSeason
+            } else {
+                Action::ConfirmDownloadEpisode
+            })
+            .ok();
+    }
+
+    /// Takes every key while the "save to" prompt is open.
+    pub(super) fn handle_download_prompt_key(&mut self, key: KeyEvent) {
+        let Some(prompt) = self.state.download_prompt.as_mut() else {
+            return;
+        };
+        // AltGr arrives as Ctrl+Alt and types ordinary characters.
+        let ctrl_only = key.modifiers.contains(KeyModifiers::CONTROL)
+            && !key.modifiers.contains(KeyModifiers::ALT);
+        match key.code {
+            KeyCode::Esc => self.state.download_prompt = None,
+            KeyCode::Enter => self.submit_download_prompt(),
+            KeyCode::Char('u') if ctrl_only => prompt.clear(),
+            KeyCode::Char(c) if !ctrl_only && !c.is_control() => prompt.insert(c),
+            KeyCode::Backspace => prompt.backspace(),
+            KeyCode::Delete => prompt.delete(),
+            KeyCode::Left => prompt.move_left(),
+            KeyCode::Right => prompt.move_right(),
+            KeyCode::Home => prompt.move_home(),
+            KeyCode::End => prompt.move_end(),
+            _ => {}
+        }
+        self.state.dirty = true;
+    }
+
     pub(super) fn start_resilient_download(
         &mut self,
         subtitle_url: Option<String>,
@@ -66,17 +190,7 @@ impl App {
             return;
         };
 
-        let is_series = self
-            .state
-            .selected_details
-            .as_ref()
-            .map(crate::tui::state::stype)
-            .is_some_and(|s| s == 2)
-            || !self.state.available_seasons.is_empty();
-        let season = self.state.selected_season;
-        let episode = self.state.selected_episode;
-        let safe_title = self.safe_title_from_details();
-
+        let is_series = self.is_series_selected();
         let extension = link
             .split('?')
             .next()
@@ -88,21 +202,8 @@ impl App {
             .unwrap_or("mp4")
             .to_ascii_lowercase();
 
-        let base_dir = self.resolve_download_base_dir();
-        let (target_dir, base_name) = if is_series {
-            (
-                base_dir
-                    .join("Series")
-                    .join(&safe_title)
-                    .join(format!("Season {season}")),
-                format!("{safe_title} - S{season:02}E{episode:02}"),
-            )
-        } else {
-            (
-                base_dir.join("Movies").join(&safe_title),
-                safe_title.clone(),
-            )
-        };
+        let target_dir = self.download_folder(is_series);
+        let base_name = self.download_name(false);
         let destination = target_dir.join(format!("{base_name}.{extension}"));
         if is_media_already_downloaded(&target_dir, &base_name) {
             self.state.is_waiting_for_download_stream = false;
@@ -120,19 +221,35 @@ impl App {
             .take()
             .or_else(|| self.state.season_subtitle_preference.clone());
 
+        let (saved, total) = crate::download::saved_progress(&destination);
+        self.state.download_destination = Some(destination.clone());
         self.state.is_waiting_for_download_stream = false;
         self.state.download_status = Some("Preparing download...".into());
-        self.state.download_progress = Some(0.0);
+        self.state.download_progress = Some(match total {
+            Some(total) if total > 0 => saved as f64 / total as f64 * 100.0,
+            _ => 0.0,
+        });
         self.state
             .cancel_download
             .store(false, std::sync::atomic::Ordering::SeqCst);
-        self.state.notify(
-            NotificationKind::Info,
-            "Download started",
-            "Partial data will be preserved.",
-        );
+        if saved > 0 {
+            self.state.notify(
+                NotificationKind::Info,
+                "Resuming download",
+                format!("{} already saved.", saved_label(saved, total)),
+            );
+        } else {
+            self.state.notify(
+                NotificationKind::Info,
+                "Download started",
+                "Partial data will be preserved.",
+            );
+        }
 
         let cancel = self.state.cancel_download.clone();
+        // On an automatic retry the link may have moved to another mirror, which
+        // must not cost the saved data. A download the user starts may replace it.
+        let keep_saved = self.state.download_resume.0 > 0;
         let sender = self.action_sender.clone();
         let client = reqwest::Client::builder()
             .connect_timeout(std::time::Duration::from_secs(15))
@@ -228,8 +345,13 @@ impl App {
             }
 
             let progress_sender = sender.clone();
-            let result =
-                crate::download::download(&client, &link, &destination, cancel, move |progress| {
+            let result = crate::download::download(
+                &client,
+                &link,
+                &destination,
+                cancel,
+                keep_saved,
+                move |progress| {
                     let total = progress.total.unwrap_or_default();
                     let percentage = if total > 0 {
                         progress.downloaded as f64 / total as f64 * 100.0
@@ -264,8 +386,9 @@ impl App {
                     progress_sender
                         .send(Action::UpdateDownload(Some(percentage), Some(status)))
                         .ok();
-                })
-                .await;
+                },
+            )
+            .await;
 
             match result {
                 Ok(crate::download::DownloadOutcome::Completed { .. }) => {
@@ -392,14 +515,9 @@ impl App {
                 self.start_resilient_download(subtitle_url, link);
                 return None;
             }
-            Action::PromptDownloadEpisode => {
-                self.state.show_episode_download_confirm = true;
-                self.state.episode_download_confirm_yes_selected = false;
-            }
+            Action::PromptDownloadEpisode => self.open_download_prompt(false),
 
             Action::ConfirmDownloadEpisode => {
-                self.state.show_episode_download_confirm = false;
-
                 let subject_id = self.state.active_subject_id.clone().unwrap_or_default();
                 let resource_id = self.get_selected_resource_id();
 
@@ -423,13 +541,9 @@ impl App {
                 }
             }
 
-            Action::PromptDownloadSeason => {
-                self.state.show_season_download_confirm = true;
-                self.state.season_download_confirm_yes_selected = false;
-            }
+            Action::PromptDownloadSeason => self.open_download_prompt(true),
 
             Action::ConfirmDownloadSeason => {
-                self.state.show_season_download_confirm = false;
                 self.state.season_subtitle_preference = None;
                 let season_num = self.state.selected_season;
 
@@ -464,13 +578,9 @@ impl App {
                     let num = total - remaining;
 
                     let safe_title = self.safe_title_from_details();
-
-                    let base_dir = self.resolve_download_base_dir();
-                    let target_dir = base_dir
-                        .join("Series")
-                        .join(&safe_title)
-                        .join(format!("Season {season}"));
+                    let target_dir = self.download_folder(true);
                     let base_name = format!("{safe_title} - S{season:02}E{episode:02}");
+                    self.state.download_resume = (0, 0);
 
                     if is_media_already_downloaded(&target_dir, &base_name) {
                         self.state.notify(
@@ -540,6 +650,13 @@ impl App {
                 self.state.download_progress = None;
                 self.state.download_status = None;
 
+                let (saved, total) = self
+                    .state
+                    .download_destination
+                    .as_deref()
+                    .map(crate::download::saved_progress)
+                    .unwrap_or((0, None));
+
                 if let Some((subject_id, season, episode, resource_index, subtitle_url)) =
                     self.state.last_download_attempt.clone()
                 {
@@ -547,41 +664,75 @@ impl App {
                         == Some(subject_id.as_str())
                         && self.state.selected_season == season
                         && self.state.selected_episode == episode;
-                    let total_resources = self
-                        .state
-                        .selected_resources
-                        .as_ref()
-                        .and_then(|r| r.get("list"))
-                        .and_then(|l| l.as_array())
-                        .map(Vec::len)
-                        .unwrap_or(0);
 
-                    if let Some(next_index) = super::navigation::should_retry_next_resource(
-                        self.state.auto_retry_failed_source,
-                        resource_index,
-                        total_resources,
-                        matches_current_context,
-                    ) {
-                        self.state.resource_list_state.select(Some(next_index));
-                        self.state.notify(
-                            NotificationKind::Warning,
-                            "Source failed",
-                            format!(
-                                "Source {}/{} failed — trying source {}/{}...",
-                                resource_index + 1,
-                                total_resources,
-                                next_index + 1,
-                                total_resources
-                            ),
-                        );
-                        self.action_sender
-                            .send(Action::DownloadStream(subtitle_url))
-                            .ok();
-                        return None;
+                    if saved > 0 {
+                        // Another source is another file, so switching would
+                        // throw the saved part away. Retry this one instead.
+                        let (last_saved, stalled) = self.state.download_resume;
+                        let stalled = next_stalled_count(saved, last_saved, stalled);
+                        self.state.download_resume = (saved, stalled);
+                        if self.state.auto_retry_failed_source
+                            && matches_current_context
+                            && stalled <= MAX_STALLED_RESUMES
+                        {
+                            self.state.notify(
+                                NotificationKind::Warning,
+                                "Resuming download",
+                                format!(
+                                    "{} saved. Retrying the same source...",
+                                    saved_label(saved, total)
+                                ),
+                            );
+                            self.action_sender
+                                .send(Action::DownloadStream(subtitle_url))
+                                .ok();
+                            return None;
+                        }
+                    } else {
+                        let total_resources = self
+                            .state
+                            .selected_resources
+                            .as_ref()
+                            .and_then(|r| r.get("list"))
+                            .and_then(|l| l.as_array())
+                            .map(Vec::len)
+                            .unwrap_or(0);
+
+                        if let Some(next_index) = super::navigation::should_retry_next_resource(
+                            self.state.auto_retry_failed_source,
+                            resource_index,
+                            total_resources,
+                            matches_current_context,
+                        ) {
+                            self.state.resource_list_state.select(Some(next_index));
+                            self.state.notify(
+                                NotificationKind::Warning,
+                                "Source failed",
+                                format!(
+                                    "Source {}/{} failed, trying source {}/{}...",
+                                    resource_index + 1,
+                                    total_resources,
+                                    next_index + 1,
+                                    total_resources
+                                ),
+                            );
+                            self.action_sender
+                                .send(Action::DownloadStream(subtitle_url))
+                                .ok();
+                            return None;
+                        }
                     }
                 }
                 self.state.last_download_attempt = None;
 
+                let detail = if saved > 0 {
+                    format!(
+                        "{} saved. Press d on this stream to resume. {error}",
+                        saved_label(saved, total)
+                    )
+                } else {
+                    error
+                };
                 if self.state.download_queue_total > 0 {
                     let total = self.state.download_queue_total;
                     let remaining = self.state.download_queue.len();
@@ -589,14 +740,11 @@ impl App {
                     self.state.notify(
                         NotificationKind::Error,
                         "Season download halted",
-                        format!("{completed}/{total} files finished before error: {error}"),
+                        format!("{completed}/{total} files finished. {detail}"),
                     );
                 } else {
-                    self.state.notify(
-                        NotificationKind::Error,
-                        "Download failed",
-                        format!("Partial file preserved. {error}"),
-                    );
+                    self.state
+                        .notify(NotificationKind::Error, "Download failed", detail);
                 }
                 self.state.download_queue.clear();
                 self.state.download_queue_total = 0;
@@ -604,6 +752,11 @@ impl App {
             Action::DownloadPaused(path) => {
                 self.state.download_progress = None;
                 self.state.download_status = None;
+                let (saved, total) = crate::download::saved_progress(std::path::Path::new(&path));
+                let detail = format!(
+                    "{} saved. Press d on this stream to resume.",
+                    saved_label(saved, total)
+                );
                 if self.state.download_queue_total > 0 {
                     let total = self.state.download_queue_total;
                     let remaining = self.state.download_queue.len();
@@ -611,14 +764,11 @@ impl App {
                     self.state.notify(
                         NotificationKind::Warning,
                         "Season download paused",
-                        format!("{completed}/{total} files finished. Resume with {path}.part"),
+                        format!("{completed}/{total} files finished. {detail}"),
                     );
                 } else {
-                    self.state.notify(
-                        NotificationKind::Warning,
-                        "Download paused",
-                        format!("Start again to resume {path}.part"),
-                    );
+                    self.state
+                        .notify(NotificationKind::Warning, "Download paused", detail);
                 }
                 self.state.download_queue.clear();
                 self.state.download_queue_total = 0;
@@ -652,6 +802,18 @@ impl App {
         }
         None
     }
+}
+
+/// "40%" when the full size is known, otherwise the amount in MB.
+fn saved_label(saved: u64, total: Option<u64>) -> String {
+    match total {
+        Some(total) if total > 0 => format!("{}%", saved.min(total) * 100 / total),
+        _ => format!("{:.1} MB", saved as f64 / 1024.0 / 1024.0),
+    }
+}
+
+fn next_stalled_count(saved: u64, last_saved: u64, stalled: usize) -> usize {
+    if saved > last_saved { 0 } else { stalled + 1 }
 }
 
 fn subtitle_language_from_url(url: &str) -> Option<&'static str> {
@@ -757,4 +919,45 @@ fn is_media_already_downloaded(target_dir: &std::path::Path, base_name: &str) ->
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_saved_label_prefers_a_percentage() {
+        assert_eq!(saved_label(400, Some(1000)), "40%");
+        assert_eq!(saved_label(1500, Some(1000)), "100%");
+        assert_eq!(saved_label(3 * 1024 * 1024, None), "3.0 MB");
+    }
+
+    #[test]
+    fn test_stalled_count_resets_only_when_more_is_saved() {
+        assert_eq!(next_stalled_count(500, 0, 2), 0);
+        assert_eq!(next_stalled_count(500, 500, 0), 1);
+        assert_eq!(next_stalled_count(500, 500, 1), 2);
+    }
+
+    #[test]
+    fn test_download_prompt_edits_at_the_cursor() {
+        let mut prompt = DownloadPrompt::new(false, "/v\u{e9}d".to_string());
+        assert_eq!(prompt.cursor, 4);
+        prompt.move_left();
+        prompt.insert('i');
+        assert_eq!(prompt.input, "/v\u{e9}id");
+        prompt.backspace();
+        prompt.backspace();
+        assert_eq!(prompt.input, "/vd");
+        prompt.move_home();
+        prompt.delete();
+        assert_eq!(prompt.input, "vd");
+        prompt.move_end();
+        prompt.move_right();
+        assert_eq!(prompt.cursor, 2);
+        prompt.error = Some("bad".into());
+        prompt.clear();
+        assert_eq!((prompt.input.as_str(), prompt.cursor), ("", 0));
+        assert_eq!(prompt.error, None);
+    }
 }

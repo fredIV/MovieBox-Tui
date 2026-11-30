@@ -25,6 +25,80 @@ pub enum AppMode {
     Addon,
 }
 
+/// The editable "save to" folder shown before a download starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DownloadPrompt {
+    /// Downloading a whole season rather than one file.
+    pub season: bool,
+    pub input: String,
+    /// Cursor position, counted in characters.
+    pub cursor: usize,
+    pub error: Option<String>,
+}
+
+impl DownloadPrompt {
+    pub fn new(season: bool, input: String) -> Self {
+        let cursor = input.chars().count();
+        Self {
+            season,
+            input,
+            cursor,
+            error: None,
+        }
+    }
+
+    fn byte_index(&self) -> usize {
+        self.input
+            .char_indices()
+            .nth(self.cursor)
+            .map_or(self.input.len(), |(index, _)| index)
+    }
+
+    pub fn insert(&mut self, character: char) {
+        let index = self.byte_index();
+        self.input.insert(index, character);
+        self.cursor += 1;
+        self.error = None;
+    }
+
+    pub fn delete(&mut self) {
+        let index = self.byte_index();
+        if index < self.input.len() {
+            self.input.remove(index);
+            self.error = None;
+        }
+    }
+
+    pub fn backspace(&mut self) {
+        if self.cursor > 0 {
+            self.cursor -= 1;
+            self.delete();
+        }
+    }
+
+    pub fn move_left(&mut self) {
+        self.cursor = self.cursor.saturating_sub(1);
+    }
+
+    pub fn move_right(&mut self) {
+        self.cursor = (self.cursor + 1).min(self.input.chars().count());
+    }
+
+    pub fn move_home(&mut self) {
+        self.cursor = 0;
+    }
+
+    pub fn move_end(&mut self) {
+        self.cursor = self.input.chars().count();
+    }
+
+    pub fn clear(&mut self) {
+        self.input.clear();
+        self.cursor = 0;
+        self.error = None;
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputMode {
     Normal,
@@ -67,10 +141,13 @@ pub struct AppState {
     pub selected_resources: Option<serde_json::Value>,
     pub stream_pool: std::collections::HashMap<String, SubjectStreamPool>,
     pub fetch_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    pub show_season_download_confirm: bool,
-    pub season_download_confirm_yes_selected: bool,
-    pub show_episode_download_confirm: bool,
-    pub episode_download_confirm_yes_selected: bool,
+    pub download_prompt: Option<DownloadPrompt>,
+    /// Folder chosen in the "save to" prompt for the current download or queue.
+    pub download_folder: Option<std::path::PathBuf>,
+    /// File being written, so a failure can tell how much of it was saved.
+    pub download_destination: Option<std::path::PathBuf>,
+    /// Bytes saved at the last failure, and failures since that last grew.
+    pub download_resume: (u64, usize),
     pub is_waiting_for_download_stream: bool,
     pub is_fetching_streams: bool,
     pub stream_error: Option<String>,
@@ -269,10 +346,10 @@ impl Default for AppState {
             selected_resources: None,
             stream_pool: std::collections::HashMap::new(),
             fetch_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            show_season_download_confirm: false,
-            season_download_confirm_yes_selected: false,
-            show_episode_download_confirm: false,
-            episode_download_confirm_yes_selected: false,
+            download_prompt: None,
+            download_folder: None,
+            download_destination: None,
+            download_resume: (0, 0),
             is_waiting_for_download_stream: false,
             is_fetching_streams: false,
             stream_error: None,
@@ -524,6 +601,7 @@ impl AppState {
         self.pending_autoplay_resource_index = None;
         self.last_playback_attempt = None;
         self.last_download_attempt = None;
+        self.download_prompt = None;
         self.similar_titles_popup = false;
         self.similar_titles.clear();
         self.similar_titles_list_state.select(None);

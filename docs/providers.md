@@ -47,6 +47,15 @@ which `app/playback.rs::launch_player` feeds to the external player.
   attached so referer-gated CDNs stream in the player too.
 - `hubcloud.rs` resolves hubcloud/hubdrive pages into candidate playable links and
   selects a mirror by score.
+- **Redirect gateway**: mirror links on the release page don't point at HubCloud/HubDrive
+  directly; they go through a "Redirecting ..." gateway page (its domain rotates). The
+  visible redirect is a decoy; the real destination is hidden in an inline
+  `s('o','<payload>')` call, encoded base64 -> base64 -> rot13 -> base64 into JSON whose
+  `o` field is the base64 of the target URL. `hubcloud::unwrap_gateway` detects this by
+  page content (not hostname) and `client.rs::unwrap_mirror_url` runs it before the
+  HubCloud/HubDrive handling; a URL that isn't a gateway (e.g. a direct file) is left
+  alone. If the site changes the encoding, mirrors will fail with
+  `invalid media content type: text/html`, which is the sign to check this first.
 - **Multilingual audio detection**: `parser.rs::detect_language` parses release titles and
   metadata for 30+ regional and international languages (Hindi, Tamil, Telugu, Kannada,
   Malayalam, Bengali, Marathi, Punjabi, Gujarati, Urdu, Japanese, Korean, Chinese, Spanish,

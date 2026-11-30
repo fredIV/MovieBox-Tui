@@ -4,6 +4,7 @@
 
 ### Fixed
 - "Copy Stream URL" didn't actually copy anything when run locally in a terminal that doesn't honor the OSC 52 escape sequence (e.g. the plain Windows console host outside Windows Terminal). It now uses a real native clipboard write for a local session, falling back to OSC 52 only when it detects an actual SSH session.
+- 4KHDHub playback failed on every title with "no playable mirrors". The site now links each mirror through a redirect gateway page instead of straight to HubCloud/HubDrive, and the resolver treated that page as a video file. The gateway's hidden destination is now decoded and fed into the existing resolver, so playback and downloads work again.
 
 ## [0.2.0] - 2026-09-05
 

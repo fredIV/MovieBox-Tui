@@ -10,10 +10,12 @@ pub enum PlayerKind {
     AndroidIntent,
     /// No local video player at all, e.g. SSH'd in from a phone with no
     /// native execution possible (iOS has no Termux equivalent). Copies the
-    /// resolved stream URL to the terminal's clipboard via the OSC 52
-    /// escape sequence instead of spawning anything, so it can be pasted
-    /// into a native video app (Infuse, VLC, nPlayer, ...) on the device
-    /// actually holding the SSH session.
+    /// resolved stream URL to the clipboard instead of spawning anything, so
+    /// it can be pasted into a native video app (Infuse, VLC, nPlayer, ...).
+    /// Over SSH that's a best-effort OSC 52 write, interpreted by the
+    /// terminal emulator on the device actually holding the session; run
+    /// locally it's a real, confirmed clipboard write, see
+    /// `player::copy_to_clipboard`.
     CopyUrl,
 }
 
@@ -85,18 +87,51 @@ pub fn detect() -> Vec<PlayerKind> {
     players
 }
 
+/// True when this process looks like it's attached to an SSH session
+/// (checked via the env vars OpenSSH's server sets on the session it
+/// spawns, on both Unix and Windows). This is the one case where the
+/// native clipboard API would set the clipboard on the wrong machine, the
+/// remote box being SSH'd into, not the phone/laptop actually driving the
+/// session, so `copy_to_clipboard` falls back to OSC 52 there instead.
+fn is_remote_session() -> bool {
+    std::env::var("SSH_CONNECTION").is_ok()
+        || std::env::var("SSH_TTY").is_ok()
+        || std::env::var("SSH_CLIENT").is_ok()
+}
+
 /// Copies `text` to the terminal's clipboard via the OSC 52 escape
-/// sequence. Unlike a native clipboard API, this works over SSH: the
-/// terminal *emulator* on the other end of the connection (not the remote
-/// shell) is what interprets it, so running this on a remote server still
-/// sets the clipboard on the phone/laptop actually driving the session,
-/// which is what makes "copy the stream URL" a usable playback path on iOS,
-/// where nothing can execute natively.
-pub fn copy_to_clipboard_osc52(text: &str) {
+/// sequence. The terminal *emulator* on the other end of a connection (not
+/// the remote shell) is what interprets it, so running this on a remote
+/// server still sets the clipboard on the phone/laptop actually driving the
+/// session. Not every terminal honors it, though, which is why
+/// `copy_to_clipboard` only falls back to this when it can't use a real
+/// clipboard API directly (i.e. an actual SSH session).
+fn copy_to_clipboard_osc52(text: &str) {
     use base64::Engine;
     let encoded = base64::engine::general_purpose::STANDARD.encode(text);
     print!("\x1b]52;c;{encoded}\x07");
     let _ = std::io::Write::flush(&mut std::io::stdout());
+}
+
+/// Copies `text` to the clipboard, returning `true` if it was placed on a
+/// real, confirmed clipboard and `false` if it was only best-effort sent via
+/// OSC 52 (the SSH case, where there's no local clipboard to speak of and no
+/// way to confirm the terminal on the other end actually applied it).
+///
+/// A local desktop session always gets the native OS clipboard: it's the
+/// only thing guaranteed to actually work, since OSC 52 support and
+/// defaults vary a lot between terminals (some ignore it outright, e.g. the
+/// plain Windows console host outside Windows Terminal), and there's a real
+/// clipboard sitting right there to use instead.
+pub fn copy_to_clipboard(text: &str) -> bool {
+    if !is_remote_session()
+        && let Ok(mut clipboard) = arboard::Clipboard::new()
+        && clipboard.set_text(text).is_ok()
+    {
+        return true;
+    }
+    copy_to_clipboard_osc52(text);
+    false
 }
 
 pub fn supports_headers(kind: PlayerKind, headers: &[(String, String)]) -> bool {
@@ -810,6 +845,30 @@ pub fn format_mpv_script_opts(
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn test_is_remote_session_checks_ssh_env_vars() {
+        // SAFETY: no other test reads or writes SSH_CONNECTION/SSH_TTY/
+        // SSH_CLIENT, and this test never yields between the unsafe blocks,
+        // so there's no window for another thread to observe a partial
+        // state.
+        unsafe {
+            std::env::remove_var("SSH_CONNECTION");
+            std::env::remove_var("SSH_TTY");
+            std::env::remove_var("SSH_CLIENT");
+        }
+        assert!(!is_remote_session());
+
+        unsafe {
+            std::env::set_var("SSH_CONNECTION", "1.2.3.4 1234 5.6.7.8 22");
+        }
+        assert!(is_remote_session());
+
+        unsafe {
+            std::env::remove_var("SSH_CONNECTION");
+        }
+        assert!(!is_remote_session());
+    }
 
     #[test]
     fn test_format_mpv_script_opts_windows_paths() {

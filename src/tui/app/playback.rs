@@ -202,15 +202,17 @@ impl App {
         if kind == crate::tui::state::PlayerKind::CopyUrl {
             self.state.is_playing = false;
             self.state.is_resolving_playback = false;
-            crate::player::copy_to_clipboard_osc52(&link);
-            self.state.notify(
-                NotificationKind::Success,
-                "Stream URL Copied",
+            let confirmed = crate::player::copy_to_clipboard(&link);
+            let message = if confirmed {
+                format!("Copied to your clipboard. Paste into a video app to play:\n{link}")
+            } else {
                 format!(
-                    "Copied to your terminal's clipboard (if it supports it). Paste into a \
+                    "Sent to your terminal's clipboard (if it supports it). Paste into a \
                      video app to play:\n{link}"
-                ),
-            );
+                )
+            };
+            self.state
+                .notify(NotificationKind::Success, "Stream URL Copied", message);
             return;
         }
 

@@ -21,20 +21,31 @@ every detected player and saves the chosen player as the next default unless
 
 ## iOS (via SSH)
 
-iOS has no equivalent of Termux — no way to execute an arbitrary compiled binary
-natively. The practical path is SSHing into a machine that's already running the app
-(a home PC, a small server, a VPS) from an iOS SSH client (Blink Shell, Termius, etc.);
-browsing, searching, and downloading all work identically over that session.
+iOS has no equivalent of Termux, so there's no way to execute an arbitrary compiled
+binary natively. The practical path is SSHing into a machine that's already running the
+app (a home PC, a small server, a VPS) from an iOS SSH client (Blink Shell, Termius,
+etc.); browsing, searching, and downloading all work identically over that session.
 
 For playback, `PlayerKind::CopyUrl` is always present as the last entry in the player
-picker: instead of spawning a process, it writes the resolved stream URL to the
-terminal's clipboard via the OSC 52 escape sequence (`copy_to_clipboard_osc52` in
-`player.rs`) and shows it in a notification. OSC 52 is interpreted by the *terminal
-emulator* holding the session, not the remote shell — so running this on a remote
-server still sets the clipboard on the phone actually driving the SSH session. Paste
-the copied URL into a native iOS video app (Infuse, VLC, nPlayer, ...) to play it.
+picker: instead of spawning a process, it copies the resolved stream URL to the
+clipboard and shows it in a notification. `player::copy_to_clipboard` picks how,
+depending on whether it detects an actual SSH session (`SSH_CONNECTION`/`SSH_TTY`/
+`SSH_CLIENT`):
+
+- **Run locally** (testing on the same machine, no SSH involved): it uses a real native
+  clipboard API (`arboard`), confirmed to work regardless of which terminal you're
+  using.
+- **Run over SSH**: a native clipboard write would set the clipboard on the remote box
+  being SSH'd into, not the phone actually driving the session, so it falls back to
+  writing an OSC 52 escape sequence instead. That's interpreted by the *terminal
+  emulator* holding the session, not the remote shell, which is what makes it reach the
+  phone's clipboard at all. Not every terminal honors OSC 52 (the plain Windows console
+  host outside Windows Terminal doesn't, for example), so this path is best-effort; the
+  notification wording reflects that uncertainty.
+
+Paste the copied URL into a native iOS video app (Infuse, VLC, nPlayer, ...) to play it.
 Sources whose headers a plain URL can't carry are flagged the same way `supports_headers`
-already flags them for mpv/VLC/IINA — `CopyUrl` never reports supporting headers.
+already flags them for mpv/VLC/IINA, `CopyUrl` never reports supporting headers.
 
 ## Command construction
 

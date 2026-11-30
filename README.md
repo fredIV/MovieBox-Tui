@@ -98,11 +98,11 @@ termux-setup-storage
 
 ### iOS
 
-iOS has no equivalent of Termux, so nothing runs natively — SSH into a machine that's
+iOS has no equivalent of Termux, so nothing runs natively. SSH into a machine that's
 already running the app (a PC, a small home server, a VPS) using an iOS SSH client
 (e.g. [Blink Shell](https://blink.sh), [Termius](https://termius.com)). Browsing,
 searching, and downloading all work normally over SSH. For playback, pick **Copy
-Stream URL** in the player picker — it copies the resolved link to your device's
+Stream URL** in the player picker: it copies the resolved link to your device's
 clipboard (via the OSC 52 terminal escape sequence, which works right through the SSH
 session) so you can paste it into a native iOS video app like Infuse or VLC.
 

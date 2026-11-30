@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-30
+
 ### Added
 - **Choose where downloads go**: pressing `d` now asks where to save, with the default folder filled in. The chosen folder is remembered per title.
 - **Whole-file loading while you watch**: VLC, mpv and IINA now play through a local relay that copies the full file to disk during playback and deletes it when the player closes. Set `MOVIEBOX_NO_STREAM_BUFFER=1` to turn it off.

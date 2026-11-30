@@ -908,6 +908,8 @@ impl App {
             })
             .await
             {
+                let mut cached = cached;
+                crate::providers::moviebox::adapt::drop_indian_content(&mut cached);
                 sender
                     .send(Action::HomepageSuccess {
                         request_id,

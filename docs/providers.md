@@ -48,6 +48,16 @@ which `app/playback.rs::launch_player` feeds to the external player.
   generic "no streams". Series detectors carry no files, so episodes can't be played
   while MovieBox keeps this behavior. The real files play with any User-Agent and
   support range requests.
+- **India-curated homepage**: `tab-operating` returns an India/Hindi-flavored feed no
+  matter which IP range or region the request claims (checked live: the US and India
+  pools return identical content). Each subject carries `countryName`, and Hindi dubs
+  carry a bracketed tag such as `[Hindi]` in the title (the app strips the tag for
+  display, so they would otherwise look like ordinary titles).
+  `adapt::drop_indian_content` removes India-made and Indian-language-dubbed subjects
+  from every row, banner and custom-data entry, applied in `Service::homepage` and again
+  on a payload read back from the cache. TMDb Trending likewise skips films whose
+  original language is an Indian one. `MOVIEBOX_IP_REGION` defaults to a US range;
+  `in` selects an India range.
 
 ## 4KHDHub
 

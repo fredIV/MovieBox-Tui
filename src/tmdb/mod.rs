@@ -210,6 +210,11 @@ impl TmdbClient {
     }
 }
 
+/// TMDb's ISO 639-1 codes for the Indian languages we keep out of Trending.
+const INDIAN_LANGUAGE_CODES: &[&str] = &[
+    "hi", "pa", "ta", "te", "ml", "kn", "bn", "mr", "gu", "ur", "bh",
+];
+
 fn parse_id_list(payload: &serde_json::Value) -> Vec<u64> {
     payload
         .get("results")
@@ -217,6 +222,11 @@ fn parse_id_list(payload: &serde_json::Value) -> Vec<u64> {
         .map(|results| {
             results
                 .iter()
+                .filter(|r| {
+                    !r.get("original_language")
+                        .and_then(|l| l.as_str())
+                        .is_some_and(|lang| INDIAN_LANGUAGE_CODES.contains(&lang))
+                })
                 .filter_map(|r| r.get("id")?.as_u64())
                 .collect()
         })
@@ -420,6 +430,20 @@ mod tests {
             "results": [{ "id": 10 }, { "id": 20 }, { "id": 30 }]
         });
         assert_eq!(parse_id_list(&payload), vec![10, 20, 30]);
+    }
+
+    #[test]
+    fn test_parse_id_list_skips_indian_language_originals() {
+        let payload = serde_json::json!({
+            "results": [
+                { "id": 1, "original_language": "en" },
+                { "id": 2, "original_language": "hi" },
+                { "id": 3, "original_language": "ko" },
+                { "id": 4, "original_language": "te" },
+                { "id": 5 }
+            ]
+        });
+        assert_eq!(parse_id_list(&payload), vec![1, 3, 5]);
     }
 
     #[test]

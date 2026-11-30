@@ -168,6 +168,99 @@ pub fn merge_stream_items(
     (merged, placeholders)
 }
 
+/// Language tags MovieBox appends to titles it dubs into Indian languages,
+/// e.g. "Black Torch [Hindi]".
+const INDIAN_LANGUAGE_TAGS: &[&str] = &[
+    "hindi",
+    "punjabi",
+    "tamil",
+    "telugu",
+    "malayalam",
+    "kannada",
+    "bengali",
+    "marathi",
+    "gujarati",
+    "urdu",
+    "bhojpuri",
+];
+
+/// True when a bracketed tag in the title names an Indian language, such as
+/// `[Hindi]`, `[Hindi][CAM]` or `[Tamil + Telugu]`. Only bracketed text
+/// counts, so a title that merely contains the word is left alone.
+fn has_indian_language_tag(title: &str) -> bool {
+    let lower = title.to_ascii_lowercase();
+    let mut rest = lower.as_str();
+    while let Some(start) = rest.find('[') {
+        let after = &rest[start + 1..];
+        let Some(end) = after.find(']') else {
+            break;
+        };
+        if after[..end]
+            .split(|c: char| !c.is_ascii_alphabetic())
+            .any(|word| INDIAN_LANGUAGE_TAGS.contains(&word))
+        {
+            return true;
+        }
+        rest = &after[end + 1..];
+    }
+    false
+}
+
+/// True for a homepage subject made in India or dubbed into an Indian language.
+fn is_indian_subject(subject: &serde_json::Value) -> bool {
+    let made_in_india = subject
+        .get("countryName")
+        .and_then(|v| v.as_str())
+        .is_some_and(|country| country.trim().eq_ignore_ascii_case("india"));
+    made_in_india
+        || subject
+            .get("title")
+            .and_then(|v| v.as_str())
+            .is_some_and(has_indian_language_tag)
+}
+
+fn prune_indian_subjects(value: &mut serde_json::Value) -> usize {
+    match value {
+        serde_json::Value::Object(map) => {
+            let mut dropped = 0;
+            for (key, child) in map.iter_mut() {
+                if key == "subjects"
+                    && let serde_json::Value::Array(subjects) = child
+                {
+                    let before = subjects.len();
+                    subjects.retain(|subject| !is_indian_subject(subject));
+                    dropped += before - subjects.len();
+                }
+                dropped += prune_indian_subjects(child);
+            }
+            dropped
+        }
+        serde_json::Value::Array(entries) => {
+            // Banner and custom-data rows wrap one subject each.
+            let before = entries.len();
+            entries.retain(|entry| {
+                entry
+                    .get("subject")
+                    .is_none_or(|subject| !is_indian_subject(subject))
+            });
+            let mut dropped = before - entries.len();
+            for entry in entries.iter_mut() {
+                dropped += prune_indian_subjects(entry);
+            }
+            dropped
+        }
+        _ => 0,
+    }
+}
+
+/// Removes India-made and Indian-language-dubbed titles from a homepage
+/// payload in place, wherever a row, banner or custom-data entry lists them,
+/// and returns how many were dropped. MovieBox curates this feed for India
+/// whatever region the request claims, so the filtering happens here.
+pub fn drop_indian_content(payload: &mut serde_json::Value) -> usize {
+    prune_indian_subjects(payload)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -325,5 +418,56 @@ mod tests {
         let (merged, placeholders) = merge_stream_items(Vec::new(), resource);
         assert_eq!(placeholders, 0);
         assert_eq!(merged.len(), 1);
+    }
+
+    #[test]
+    fn test_has_indian_language_tag_matches_bracketed_tags_only() {
+        assert!(has_indian_language_tag("Black Torch [Hindi]"));
+        assert!(has_indian_language_tag("Godzilla Minus Zero [Hindi][CAM]"));
+        assert!(has_indian_language_tag("Pushpa [Tamil + Telugu]"));
+        assert!(has_indian_language_tag("Pushpa [TELUGU]"));
+        assert!(!has_indian_language_tag("Hindi Medium"));
+        assert!(!has_indian_language_tag("The Hindi Chronicles"));
+        assert!(!has_indian_language_tag("Dune [English]"));
+        assert!(!has_indian_language_tag("Dune [CAM]"));
+        assert!(!has_indian_language_tag("Broken [Hindi"));
+    }
+
+    #[test]
+    fn test_drop_indian_content_removes_indian_titles_from_every_shape() {
+        let mut payload = json!({
+            "items": [
+                { "title": "Top", "subjects": [
+                    { "subjectId": "1", "title": "Local Film", "countryName": "India" },
+                    { "subjectId": "2", "title": "Black Torch [Hindi]", "countryName": "Japan" },
+                    { "subjectId": "3", "title": "The Gilded Age", "countryName": "United States" },
+                ]},
+                { "banner": { "banners": [
+                    { "subject": { "subjectId": "4", "title": "Raj Tilak", "countryName": " india " } },
+                    { "subject": { "subjectId": "5", "title": "Rivals", "countryName": "United States" } },
+                ]}},
+                { "customData": { "items": [
+                    { "subject": { "subjectId": "6", "title": "Overgeared [Hindi]" } },
+                    { "subject": { "subjectId": "7", "title": "Crash", "countryName": "Korea" } },
+                ]}},
+            ]
+        });
+        assert_eq!(drop_indian_content(&mut payload), 4);
+        let remaining = payload.to_string();
+        for kept in ["The Gilded Age", "Rivals", "Crash"] {
+            assert!(remaining.contains(kept), "{kept} should stay");
+        }
+        for gone in ["Local Film", "Black Torch", "Raj Tilak", "Overgeared"] {
+            assert!(!remaining.contains(gone), "{gone} should be dropped");
+        }
+    }
+
+    #[test]
+    fn test_drop_indian_content_leaves_other_payloads_alone() {
+        let mut unrelated = json!({ "foo": 1, "bar": [1, 2, 3] });
+        assert_eq!(drop_indian_content(&mut unrelated), 0);
+        assert_eq!(unrelated, json!({ "foo": 1, "bar": [1, 2, 3] }));
+        let mut null = json!(null);
+        assert_eq!(drop_indian_content(&mut null), 0);
     }
 }

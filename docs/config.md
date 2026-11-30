@@ -41,7 +41,7 @@ macOS `~/Library/Application Support/moviebox-tui`, Linux `~/.config/moviebox-tu
 | `MOVIEBOX_FOURKHDHUB_URL` | Override the 4KHDHub base URL.                                                    |
 | `MOVIEBOX_THEME`          | Force a theme (e.g. `Dracula`, `Gruvbox`, `Nord`, `Mocha`, `RosePine`, etc.).    |
 | `MOVIEBOX_NO_IMAGE`       | Disable poster image queries (set to `1` or `true`).                              |
-| `MOVIEBOX_IP_REGION`      | Which IP range MovieBox requests spoof, which drives its geo-curated homepage/Browse content. `us` for a US pool; defaults to the upstream India-based pool otherwise. |
+| `MOVIEBOX_IP_REGION`      | Which IP range MovieBox requests spoof. Defaults to a US range; `in` selects an India range. MovieBox currently serves the same India-curated homepage either way, so India-made and Indian-language-dubbed titles are filtered out of it on our side. |
 
 ## CLI
 

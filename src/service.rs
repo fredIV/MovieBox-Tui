@@ -274,10 +274,16 @@ impl MovieBoxService {
     }
 
     pub async fn homepage(&self, tab_id: &str, page: usize) -> Result<serde_json::Value, String> {
-        self.client
+        let mut payload = self
+            .client
             .get_homepage(tab_id, page)
             .await
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+        let dropped = crate::providers::moviebox::adapt::drop_indian_content(&mut payload);
+        if dropped > 0 {
+            log::info!("moviebox: hid {dropped} India/Hindi title(s) from the homepage");
+        }
+        Ok(payload)
     }
 
     pub async fn fetch_collection_resolutions(&self, subject_id: &str) -> Result<Vec<u32>, String> {

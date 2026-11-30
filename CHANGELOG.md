@@ -5,6 +5,7 @@
 ### Fixed
 - "Copy Stream URL" didn't actually copy anything when run locally in a terminal that doesn't honor the OSC 52 escape sequence (e.g. the plain Windows console host outside Windows Terminal). It now uses a real native clipboard write for a local session, falling back to OSC 52 only when it detects an actual SSH session.
 - 4KHDHub playback failed on every title with "no playable mirrors". The site now links each mirror through a redirect gateway page instead of straight to HubCloud/HubDrive, and the resolver treated that page as a video file. The gateway's hidden destination is now decoded and fed into the existing resolver, so playback and downloads work again.
+- MovieBox movies played a short "update the app" placeholder clip instead of the film, because its resource listing now returns that clip for every title. Real files are now read from the subject details, placeholder clips are never offered as streams, and a title with nothing real to play says so instead of a generic "no streams" error. Series episodes can't be played while MovieBox keeps serving the placeholder for them.
 
 ## [0.2.0] - 2026-09-05
 

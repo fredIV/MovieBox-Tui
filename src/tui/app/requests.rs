@@ -1671,6 +1671,29 @@ impl App {
                     let mut found_target = false;
                     let mut any_fetch_failed = false;
 
+                    // The resource listing currently returns only a placeholder
+                    // clip, so the real files come from the subject details.
+                    let detector_items = if is_movie {
+                        match tokio::time::timeout(
+                            std::time::Duration::from_secs(15),
+                            client.fetch_detector_items(&id_clone, 0, 0),
+                        )
+                        .await
+                        {
+                            Ok(Ok(items)) => items,
+                            Ok(Err(error)) => {
+                                log::warn!("moviebox subject details failed: {error}");
+                                Vec::new()
+                            }
+                            Err(_) => {
+                                log::warn!("moviebox subject details timed out");
+                                Vec::new()
+                            }
+                        }
+                    } else {
+                        Vec::new()
+                    };
+
                     if is_movie {
                         let mut page = 1usize;
                         loop {
@@ -1782,15 +1805,32 @@ impl App {
                         }
                     }
 
+                    let (all_items, placeholders) =
+                        crate::providers::moviebox::adapt::merge_stream_items(
+                            detector_items,
+                            all_items,
+                        );
+                    if placeholders > 0 {
+                        log::warn!(
+                            "moviebox: dropped {placeholders} placeholder clip(s) for s{season}e{episode}"
+                        );
+                    }
+
                     let target_ok = if is_movie {
                         !all_items.is_empty()
                     } else {
-                        found_target
+                        all_items.iter().any(|item| {
+                            let se = item.get("se").and_then(|v| v.as_i64()).unwrap_or(0) as usize;
+                            let ep = item.get("ep").and_then(|v| v.as_i64()).unwrap_or(0) as usize;
+                            se == season && ep == episode
+                        })
                     };
 
                     if !target_ok || all_items.is_empty() {
                         let provider_name = context.provider.label();
-                        let err_msg = if any_fetch_failed && all_items.is_empty() {
+                        let err_msg = if placeholders > 0 {
+                            crate::providers::moviebox::PLACEHOLDER_ONLY_MESSAGE.to_string()
+                        } else if any_fetch_failed && all_items.is_empty() {
                             format!("Network connection failed to {provider_name}")
                         } else if any_fetch_failed {
                             format!("Rate limited by {provider_name}")

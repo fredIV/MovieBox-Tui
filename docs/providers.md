@@ -37,6 +37,17 @@ which `app/playback.rs::launch_player` feeds to the external player.
   device identity (`crypto.rs`) to satisfy the anti-bot gateway.
 - Hosts are retried; a shared runtime token is re-initialized when all hosts fail.
 - Title normalization lives in `moviebox/title.rs` (`clean_moviebox_title`).
+- **Placeholder clip**: the resource listing (`subject-api/resource`) currently answers
+  every title with the same short "update the app" clip. The real signed CDN files are
+  still listed in the subject details under `resourceDetectors[]` (one entry per
+  resolution in `resolutionList`, or a single `downloadUrl`). For movies,
+  `MovieBoxClient::fetch_detector_items` reads those, and `adapt::merge_stream_items`
+  puts them ahead of the resource listing and drops anything `is_deprecation_notice_url`
+  recognizes, so the placeholder is never offered as a stream. When a title has no real
+  files at all the error says MovieBox is serving a placeholder clip rather than the
+  generic "no streams". Series detectors carry no files, so episodes can't be played
+  while MovieBox keeps this behavior. The real files play with any User-Agent and
+  support range requests.
 
 ## 4KHDHub
 

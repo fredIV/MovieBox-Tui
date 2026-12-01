@@ -1,6 +1,6 @@
 use super::artifact::{Release, ReleaseAsset};
 
-const OWNER: &str = "mesamirh";
+const OWNER: &str = "fredIV";
 const REPOSITORY: &str = "MovieBox-Tui";
 
 pub async fn check_release(current: &str) -> Result<Option<Release>, String> {

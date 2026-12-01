@@ -204,14 +204,32 @@ impl App {
                     return None;
                 }
 
+                if lower_query == "/favorites" && self.state.favorites_available() {
+                    self.load_favorites_virtual_list();
+                    return None;
+                }
+
+                if lower_query == "/watchlist" && self.state.watchlist_available() {
+                    self.load_watchlist_virtual_list();
+                    return None;
+                }
+
                 if self.handle_search_command(&query, &lower_query).is_some() {
                     return None;
                 }
                 if query.trim().starts_with('/') {
                     return None;
                 }
-                let context = self.prepare_search_request(&query);
-                self.run_search_request(query.clone(), force_refresh, context);
+                if self.state.unified_search_enabled
+                    && !self.state.is_tv_mode
+                    && !self.state.is_addon_mode
+                {
+                    self.prepare_search_request(&query);
+                    self.run_unified_search_request(query.clone());
+                } else {
+                    let context = self.prepare_search_request(&query);
+                    self.run_search_request(query.clone(), force_refresh, context);
+                }
             }
 
             Action::FetchHomepage { tab_id, page } => {
@@ -1186,20 +1204,6 @@ impl App {
                 self.state.episode_list_state.select(Some(ep_idx));
 
                 if let Some(dubs) = payload.get("dubs").and_then(|d| d.as_array()) {
-                    let find_by_pattern = |patterns: &[&str]| {
-                        dubs.iter().position(|dub| {
-                            let labels = [
-                                dub.get("title").and_then(|v| v.as_str()),
-                                dub.get("name").and_then(|v| v.as_str()),
-                                dub.get("lanName").and_then(|v| v.as_str()),
-                                dub.get("audioName").and_then(|v| v.as_str()),
-                            ];
-                            let label = labels.into_iter().flatten().collect::<Vec<_>>().join(" ");
-                            let lower = label.to_ascii_lowercase();
-                            patterns.iter().any(|pat| lower.contains(pat))
-                        })
-                    };
-
                     let preferred_idx = if self.state.language_chosen {
                         dubs.iter()
                             .position(|dub| {
@@ -1208,9 +1212,7 @@ impl App {
                             })
                             .unwrap_or(0)
                     } else {
-                        find_by_pattern(&["original", "orig"])
-                            .or_else(|| find_by_pattern(&["english", "eng"]))
-                            .unwrap_or(0)
+                        preferred_dub_index(dubs)
                     };
 
                     self.state.language_list_state.select(Some(preferred_idx));
@@ -1669,6 +1671,29 @@ impl App {
                     let mut found_target = false;
                     let mut any_fetch_failed = false;
 
+                    // The resource listing currently returns only a placeholder
+                    // clip, so the real files come from the subject details.
+                    let detector_items = if is_movie {
+                        match tokio::time::timeout(
+                            std::time::Duration::from_secs(15),
+                            client.fetch_detector_items(&id_clone, 0, 0),
+                        )
+                        .await
+                        {
+                            Ok(Ok(items)) => items,
+                            Ok(Err(error)) => {
+                                log::warn!("moviebox subject details failed: {error}");
+                                Vec::new()
+                            }
+                            Err(_) => {
+                                log::warn!("moviebox subject details timed out");
+                                Vec::new()
+                            }
+                        }
+                    } else {
+                        Vec::new()
+                    };
+
                     if is_movie {
                         let mut page = 1usize;
                         loop {
@@ -1780,15 +1805,32 @@ impl App {
                         }
                     }
 
+                    let (all_items, placeholders) =
+                        crate::providers::moviebox::adapt::merge_stream_items(
+                            detector_items,
+                            all_items,
+                        );
+                    if placeholders > 0 {
+                        log::warn!(
+                            "moviebox: dropped {placeholders} placeholder clip(s) for s{season}e{episode}"
+                        );
+                    }
+
                     let target_ok = if is_movie {
                         !all_items.is_empty()
                     } else {
-                        found_target
+                        all_items.iter().any(|item| {
+                            let se = item.get("se").and_then(|v| v.as_i64()).unwrap_or(0) as usize;
+                            let ep = item.get("ep").and_then(|v| v.as_i64()).unwrap_or(0) as usize;
+                            se == season && ep == episode
+                        })
                     };
 
                     if !target_ok || all_items.is_empty() {
                         let provider_name = context.provider.label();
-                        let err_msg = if any_fetch_failed && all_items.is_empty() {
+                        let err_msg = if placeholders > 0 {
+                            crate::providers::moviebox::PLACEHOLDER_ONLY_MESSAGE.to_string()
+                        } else if any_fetch_failed && all_items.is_empty() {
                             format!("Network connection failed to {provider_name}")
                         } else if any_fetch_failed {
                             format!("Rate limited by {provider_name}")
@@ -1975,6 +2017,16 @@ impl App {
                 self.state
                     .set_status(format!("{} streams available.", count), 150);
 
+                if let Some(target_idx) = self.state.pending_autoplay_resource_index.take() {
+                    if count > 0 {
+                        self.state
+                            .resource_list_state
+                            .select(Some(target_idx.min(count - 1)));
+                        self.action_sender.send(Action::PlayStream(false)).ok();
+                    }
+                    return None;
+                }
+
                 if self.state.is_waiting_for_download_stream {
                     self.state.is_waiting_for_download_stream = false;
 
@@ -2032,6 +2084,7 @@ impl App {
                 self.state.is_loading = false;
                 self.state.is_fetching_streams = false;
                 self.state.selected_resources = None;
+                self.state.pending_autoplay_resource_index = None;
                 log::error!(
                     "episode streams failed ({} s{}e{}): {err}",
                     context.provider.cache_key(),
@@ -2044,5 +2097,78 @@ impl App {
             _ => return None,
         }
         None
+    }
+}
+
+/// Picks which entry in a MovieBox `dubs` array should be selected by
+/// default when the user hasn't already chosen a language for this title.
+/// English is preferred; failing that, the release's original-language
+/// track; failing that, whatever dub happens to be listed first.
+fn preferred_dub_index(dubs: &[serde_json::Value]) -> usize {
+    let matches_pattern = |patterns: &[&str]| {
+        dubs.iter().position(|dub| {
+            let labels = [
+                dub.get("title").and_then(|v| v.as_str()),
+                dub.get("name").and_then(|v| v.as_str()),
+                dub.get("lanName").and_then(|v| v.as_str()),
+                dub.get("audioName").and_then(|v| v.as_str()),
+            ];
+            let label = labels.into_iter().flatten().collect::<Vec<_>>().join(" ");
+            let lower = label.to_ascii_lowercase();
+            // "eng" is deliberately not matched here on its own, since it's
+            // a substring of other language names (e.g. "Bengali").
+            patterns.iter().any(|pat| lower.contains(pat))
+        })
+    };
+
+    matches_pattern(&["english"])
+        .or_else(|| matches_pattern(&["original", "orig"]))
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod dub_preference_tests {
+    use super::preferred_dub_index;
+
+    #[test]
+    fn test_preferred_dub_index_picks_english_over_original() {
+        let dubs = serde_json::json!([
+            { "lanName": "Original (Korean)" },
+            { "lanName": "English" },
+        ]);
+        assert_eq!(preferred_dub_index(dubs.as_array().unwrap()), 1);
+    }
+
+    #[test]
+    fn test_preferred_dub_index_falls_back_to_original_when_no_english() {
+        let dubs = serde_json::json!([
+            { "lanName": "Hindi" },
+            { "lanName": "Original (Korean)" },
+        ]);
+        assert_eq!(preferred_dub_index(dubs.as_array().unwrap()), 1);
+    }
+
+    #[test]
+    fn test_preferred_dub_index_does_not_confuse_bengali_with_english() {
+        // "Bengali" contains the substring "eng", so matching on that
+        // substring (instead of the full word "english") would wrongly
+        // pick it here over the real original-language track.
+        let dubs = serde_json::json!([
+            { "lanName": "Original (Tamil)" },
+            { "lanName": "Bengali" },
+        ]);
+        assert_eq!(preferred_dub_index(dubs.as_array().unwrap()), 0);
+    }
+
+    #[test]
+    fn test_preferred_dub_index_defaults_to_first_when_nothing_matches() {
+        let dubs = serde_json::json!([{ "lanName": "Hindi" }, { "lanName": "Tamil" }]);
+        assert_eq!(preferred_dub_index(dubs.as_array().unwrap()), 0);
+    }
+
+    #[test]
+    fn test_preferred_dub_index_handles_empty_list() {
+        let dubs: Vec<serde_json::Value> = Vec::new();
+        assert_eq!(preferred_dub_index(&dubs), 0);
     }
 }

@@ -1,6 +1,6 @@
 use ratatui::style::{Color, Modifier, Style};
 
-pub const AVAILABLE_THEMES: [&str; 9] = [
+pub const AVAILABLE_THEMES: [&str; 11] = [
     "Mocha",
     "Latte",
     "Macchiato",
@@ -10,6 +10,8 @@ pub const AVAILABLE_THEMES: [&str; 9] = [
     "Dracula",
     "Gruvbox",
     "RosePine",
+    "CRTAmber",
+    "VHS",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,10 +25,12 @@ pub enum ThemeKind {
     Dracula,
     Gruvbox,
     RosePine,
+    CrtAmber,
+    Vhs,
 }
 
 impl ThemeKind {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 11] = [
         Self::Mocha,
         Self::Latte,
         Self::Macchiato,
@@ -36,6 +40,8 @@ impl ThemeKind {
         Self::Dracula,
         Self::Gruvbox,
         Self::RosePine,
+        Self::CrtAmber,
+        Self::Vhs,
     ];
 
     pub fn parse(s: &str) -> Self {
@@ -48,6 +54,8 @@ impl ThemeKind {
             "dracula" => ThemeKind::Dracula,
             "gruvbox" | "gruvboxdark" => ThemeKind::Gruvbox,
             "rosepine" => ThemeKind::RosePine,
+            "crtamber" | "crt" | "amber" => ThemeKind::CrtAmber,
+            "vhs" | "retro" | "retrotv" => ThemeKind::Vhs,
             "catppuccin" | "mocha" => ThemeKind::Mocha,
             _ => ThemeKind::Mocha,
         }
@@ -64,6 +72,8 @@ impl ThemeKind {
             ThemeKind::Dracula => "Dracula",
             ThemeKind::Gruvbox => "Gruvbox",
             ThemeKind::RosePine => "RosePine",
+            ThemeKind::CrtAmber => "CRTAmber",
+            ThemeKind::Vhs => "VHS",
         }
     }
 }
@@ -211,6 +221,8 @@ impl Theme {
             ThemeKind::Dracula => Self::dracula(),
             ThemeKind::Gruvbox => Self::gruvbox(),
             ThemeKind::RosePine => Self::rose_pine(),
+            ThemeKind::CrtAmber => Self::crt_amber(),
+            ThemeKind::Vhs => Self::vhs(),
             ThemeKind::Mocha => Self::mocha(),
         }
     }
@@ -672,6 +684,113 @@ impl Theme {
             overlay2: Style::default().fg(cp(144, 140, 170)),
             mantle: Style::default().fg(cp(25, 23, 36)),
             crust: Style::default().fg(cp(21, 19, 30)),
+            is_light: false,
+        }
+    }
+
+    /// A monochrome amber CRT terminal, everything in shades of one
+    /// phosphor color. Error/success deliberately break the monochrome
+    /// rule (a shift toward red/lime) since this app leans on those colors
+    /// to distinguish real failures and confirmations, not just style.
+    pub fn crt_amber() -> Self {
+        Self {
+            border: Style::default().fg(cp(120, 82, 12)),
+            border_focus: Style::default()
+                .fg(cp(255, 191, 0))
+                .add_modifier(Modifier::BOLD),
+            text: Style::default().fg(cp(255, 176, 0)),
+            text_dim: Style::default().fg(cp(173, 120, 20)),
+            title: Style::default()
+                .fg(cp(255, 200, 60))
+                .add_modifier(Modifier::BOLD),
+            highlight: Style::default()
+                .fg(cp(255, 191, 0))
+                .add_modifier(Modifier::BOLD),
+            header: Style::default()
+                .fg(cp(255, 214, 100))
+                .add_modifier(Modifier::BOLD),
+            error: Style::default()
+                .fg(cp(255, 76, 48))
+                .add_modifier(Modifier::BOLD),
+            success: Style::default()
+                .fg(cp(197, 255, 92))
+                .add_modifier(Modifier::BOLD),
+            shortcut: Style::default().fg(cp(255, 159, 10)),
+            overlay: Style::default().fg(cp(110, 74, 10)),
+            rating: Style::default().fg(cp(255, 214, 100)),
+            accent: Style::default()
+                .fg(cp(255, 200, 40))
+                .add_modifier(Modifier::BOLD),
+            muted: Style::default().fg(cp(90, 60, 8)),
+            teal: Style::default().fg(cp(200, 170, 40)),
+            lavender: Style::default().fg(cp(230, 180, 90)),
+            sapphire: Style::default().fg(cp(210, 160, 50)),
+            subtext1: Style::default().fg(cp(224, 158, 40)),
+            base: cp(12, 9, 4),
+            bg: Style::default(),
+            rosewater: Style::default().fg(cp(255, 200, 130)),
+            flamingo: Style::default().fg(cp(255, 150, 90)),
+            maroon: Style::default().fg(cp(214, 90, 40)),
+            surface0: Style::default().fg(cp(40, 28, 6)),
+            surface1: Style::default().fg(cp(60, 42, 8)),
+            surface2: Style::default().fg(cp(90, 60, 8)),
+            overlay0: Style::default().fg(cp(110, 74, 10)),
+            overlay1: Style::default().fg(cp(140, 96, 16)),
+            overlay2: Style::default().fg(cp(173, 120, 20)),
+            mantle: Style::default().fg(cp(9, 7, 3)),
+            crust: Style::default().fg(cp(6, 4, 2)),
+            is_light: false,
+        }
+    }
+
+    /// A punchier "80s TV" look: warm cream text on near-black, with
+    /// magenta/cyan/orange accents like VHS color bleed and test-pattern
+    /// bars, as a colorful counterpart to `crt_amber`'s single-phosphor look.
+    pub fn vhs() -> Self {
+        Self {
+            border: Style::default().fg(cp(90, 60, 110)),
+            border_focus: Style::default()
+                .fg(cp(255, 60, 170))
+                .add_modifier(Modifier::BOLD),
+            text: Style::default().fg(cp(232, 220, 200)),
+            text_dim: Style::default().fg(cp(150, 140, 150)),
+            title: Style::default()
+                .fg(cp(255, 60, 170))
+                .add_modifier(Modifier::BOLD),
+            highlight: Style::default()
+                .fg(cp(60, 220, 220))
+                .add_modifier(Modifier::BOLD),
+            header: Style::default()
+                .fg(cp(255, 170, 60))
+                .add_modifier(Modifier::BOLD),
+            error: Style::default()
+                .fg(cp(255, 70, 70))
+                .add_modifier(Modifier::BOLD),
+            success: Style::default().fg(cp(120, 230, 140)),
+            shortcut: Style::default().fg(cp(255, 200, 60)),
+            overlay: Style::default().fg(cp(90, 80, 100)),
+            rating: Style::default().fg(cp(255, 200, 60)),
+            accent: Style::default()
+                .fg(cp(60, 220, 220))
+                .add_modifier(Modifier::BOLD),
+            muted: Style::default().fg(cp(80, 70, 90)),
+            teal: Style::default().fg(cp(60, 220, 200)),
+            lavender: Style::default().fg(cp(190, 140, 255)),
+            sapphire: Style::default().fg(cp(90, 170, 255)),
+            subtext1: Style::default().fg(cp(210, 200, 190)),
+            base: cp(10, 10, 18),
+            bg: Style::default(),
+            rosewater: Style::default().fg(cp(255, 200, 190)),
+            flamingo: Style::default().fg(cp(255, 130, 170)),
+            maroon: Style::default().fg(cp(220, 70, 90)),
+            surface0: Style::default().fg(cp(28, 24, 40)),
+            surface1: Style::default().fg(cp(42, 36, 56)),
+            surface2: Style::default().fg(cp(60, 50, 76)),
+            overlay0: Style::default().fg(cp(90, 80, 100)),
+            overlay1: Style::default().fg(cp(115, 102, 126)),
+            overlay2: Style::default().fg(cp(140, 126, 150)),
+            mantle: Style::default().fg(cp(8, 8, 14)),
+            crust: Style::default().fg(cp(5, 5, 9)),
             is_light: false,
         }
     }

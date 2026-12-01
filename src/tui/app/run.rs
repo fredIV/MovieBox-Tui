@@ -54,6 +54,14 @@ impl App {
             self.state.manual_update_check = false;
             self.action_sender.send(Action::CheckForUpdates).ok();
         }
+
+        if now.saturating_sub(self.state.last_episode_check) > 3600 {
+            self.state.last_episode_check = now;
+            self.persist_config();
+            self.action_sender.send(Action::CheckNewEpisodes).ok();
+        }
+
+        self.action_sender.send(Action::FetchHomepageShelves).ok();
         self.state.active_screen = Screen::Home;
 
         self.state.available_players = crate::tui::player::detect();
@@ -187,7 +195,9 @@ impl App {
             | Action::GoBack
             | Action::TabPane
             | Action::BackTabPane
-            | Action::SelectLanguage(..) => {
+            | Action::SelectLanguage(..)
+            | Action::OpenContinueWatching(..)
+            | Action::RemoveContinueWatching => {
                 self.handle_navigation(action).await;
             }
 
@@ -226,12 +236,53 @@ impl App {
             | Action::LaunchMpv(..)
             | Action::LaunchPlayback(..)
             | Action::LaunchPlayer(..)
-            | Action::MarkWatched(..)
             | Action::UpdateProgress { .. }
             | Action::ReconcileHistory
             | Action::PlayerCrashed(..)
-            | Action::PlayerExited => {
+            | Action::PlayerExited(..)
+            | Action::PlayNextEpisode { .. } => {
                 self.handle_playback(action).await;
+            }
+
+            Action::ToggleFavorite
+            | Action::ShowFavorites
+            | Action::OpenFavorite(..)
+            | Action::CheckNewEpisodes
+            | Action::NewEpisodesChecked(..)
+            | Action::ToggleWatchlist
+            | Action::ShowWatchlist => {
+                self.handle_favorites(action).await;
+            }
+
+            Action::FetchHomepageShelves
+            | Action::HomepageShelvesReady(..)
+            | Action::OpenTopMovie(..)
+            | Action::SelectHomepageCategory(..)
+            | Action::SelectFourKHdHubCategory(..)
+            | Action::FourKHdHubCategoryReady(..)
+            | Action::FourKHdHubCategoryFailed(..)
+            | Action::SelectFourKHdHubTopRated
+            | Action::FourKHdHubTopRatedReady(..)
+            | Action::FourKHdHubTopRatedFailed(..)
+            | Action::SelectFourKHdHubTrending
+            | Action::FourKHdHubTrendingReady(..)
+            | Action::FourKHdHubTrendingFailed(..)
+            | Action::ShowSimilarTitles
+            | Action::SimilarTitlesReady(..)
+            | Action::SimilarTitlesFailed(..) => {
+                self.handle_shelves(action).await;
+            }
+
+            Action::UnifiedSearchReady(..) => {
+                self.handle_unified_search(action).await;
+            }
+
+            Action::ShowOpenSubtitlesSearch
+            | Action::OpenSubtitlesSearchReady(..)
+            | Action::OpenSubtitlesSearchFailed(..)
+            | Action::OpenSubtitlesLinkReady(..)
+            | Action::OpenSubtitlesLinkFailed(..) => {
+                self.handle_subtitle_search(action).await;
             }
 
             Action::DownloadStream(..)
@@ -352,6 +403,15 @@ impl App {
 
         if self.state.show_help {
             crate::tui::screens::help::draw(frame, main_area, &self.state, &self.theme);
+        }
+        if self.state.show_stats {
+            crate::tui::screens::stats::draw(frame, main_area, &self.state, &self.theme);
+        }
+        if self.state.show_logs {
+            crate::tui::screens::logs::draw(frame, main_area, &self.state, &self.theme);
+        }
+        if self.state.show_settings {
+            crate::tui::screens::settings::draw(frame, main_area, &self.state, &self.theme);
         }
         if let Some(prog) = self.state.download_progress {
             if let Some(dl_area) = download_area {

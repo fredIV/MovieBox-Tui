@@ -8,6 +8,7 @@ use thiserror::Error;
 use crate::providers::models::{
     CatalogItem, MediaDetails, MediaType, ProviderKind, ProviderMediaId, Release,
 };
+use crate::providers::release_meta::{detect_codec, detect_language, detect_quality};
 
 #[derive(Debug, Error)]
 pub enum DhakaFlixError {
@@ -340,92 +341,70 @@ impl DhakaFlixClient {
                 }
             });
 
-            if let Ok(resp) = self.client.post(&api_url).json(&body).send().await {
-                if let Ok(json) = resp.json::<serde_json::Value>().await {
-                    if let Some(items_arr) = json.get("items").and_then(|v| v.as_array()) {
-                        for item in items_arr {
-                            if let (Some(item_href), Some(size)) = (
-                                item.get("href").and_then(|v| v.as_str()),
-                                item.get("size").and_then(|v| v.as_u64()),
-                            ) {
-                                let filename = item_href
-                                    .split('/')
-                                    .next_back()
-                                    .unwrap_or("Unknown")
-                                    .to_string();
-                                let filename_decoded =
-                                    percent_encoding::percent_decode_str(&filename)
-                                        .decode_utf8_lossy()
+            match self.client.post(&api_url).json(&body).send().await {
+                Ok(resp) => match resp.json::<serde_json::Value>().await {
+                    Ok(json) => {
+                        if let Some(items_arr) = json.get("items").and_then(|v| v.as_array()) {
+                            for item in items_arr {
+                                if let (Some(item_href), Some(size)) = (
+                                    item.get("href").and_then(|v| v.as_str()),
+                                    item.get("size").and_then(|v| v.as_u64()),
+                                ) {
+                                    let filename = item_href
+                                        .split('/')
+                                        .next_back()
+                                        .unwrap_or("Unknown")
                                         .to_string();
+                                    let filename_decoded =
+                                        percent_encoding::percent_decode_str(&filename)
+                                            .decode_utf8_lossy()
+                                            .to_string();
 
-                                let f_lower = filename_decoded.to_lowercase();
-                                if !f_lower.ends_with(".mkv")
-                                    && !f_lower.ends_with(".mp4")
-                                    && !f_lower.ends_with(".avi")
-                                    && !f_lower.ends_with(".webm")
-                                {
-                                    continue;
+                                    let f_lower = filename_decoded.to_lowercase();
+                                    if !f_lower.ends_with(".mkv")
+                                        && !f_lower.ends_with(".mp4")
+                                        && !f_lower.ends_with(".avi")
+                                        && !f_lower.ends_with(".webm")
+                                    {
+                                        continue;
+                                    }
+
+                                    let quality = detect_quality(&filename_decoded);
+                                    let language = detect_language(&filename_decoded);
+                                    let codec = detect_codec(&filename_decoded);
+
+                                    releases.push(Release {
+                                        provider: ProviderKind::BdixDhakaFlix,
+                                        filename: filename_decoded,
+                                        quality,
+                                        codec,
+                                        language,
+                                        size_bytes: Some(size),
+                                        season: None,
+                                        episode: None,
+                                        mirrors: vec![crate::providers::models::SourceMirror {
+                                            label: "DhakaFlix".to_string(),
+                                            resolver_url: format!("{}{}", base_url, item_href),
+                                            headers: vec![],
+                                            direct_file: true,
+                                        }],
+                                    });
                                 }
-
-                                let quality = if f_lower.contains("1080p") {
-                                    Some("1080p".to_string())
-                                } else if filename_decoded.to_lowercase().contains("720p") {
-                                    Some("720p".to_string())
-                                } else if filename_decoded.to_lowercase().contains("2160p")
-                                    || filename_decoded.to_lowercase().contains("4k")
-                                {
-                                    Some("4K".to_string())
-                                } else {
-                                    Some("HD".to_string())
-                                };
-
-                                let mut language = None;
-                                let mut codec = None;
-
-                                if f_lower.contains("hindi") {
-                                    language = Some("Hindi".to_string());
-                                } else if f_lower.contains("bengali") || f_lower.contains("bangla")
-                                {
-                                    language = Some("Bengali".to_string());
-                                } else if f_lower.contains("tamil") {
-                                    language = Some("Tamil".to_string());
-                                } else if f_lower.contains("telugu") {
-                                    language = Some("Telugu".to_string());
-                                } else if f_lower.contains("dual") {
-                                    language = Some("Dual Audio".to_string());
-                                } else if f_lower.contains("multi") {
-                                    language = Some("Multi Audio".to_string());
-                                } else if f_lower.contains("english") {
-                                    language = Some("English".to_string());
-                                }
-
-                                if f_lower.contains("hevc") || f_lower.contains("x265") {
-                                    codec = Some("HEVC".to_string());
-                                } else if f_lower.contains("x264") || f_lower.contains("h264") {
-                                    codec = Some("x264".to_string());
-                                } else if f_lower.contains("av1") {
-                                    codec = Some("AV1".to_string());
-                                }
-
-                                releases.push(Release {
-                                    provider: ProviderKind::BdixDhakaFlix,
-                                    filename: filename_decoded,
-                                    quality,
-                                    codec,
-                                    language,
-                                    size_bytes: Some(size),
-                                    season: None,
-                                    episode: None,
-                                    mirrors: vec![crate::providers::models::SourceMirror {
-                                        label: "DhakaFlix".to_string(),
-                                        resolver_url: format!("{}{}", base_url, item_href),
-                                        headers: vec![],
-                                        direct_file: true,
-                                    }],
-                                });
                             }
                         }
                     }
+                    Err(error) => {
+                        log::warn!(
+                            "dhakaflix streams response parse failed: {error} [{}]",
+                            crate::logging::sanitize_url(&api_url)
+                        );
+                    }
+                },
+                Err(error) => {
+                    log::warn!(
+                        "dhakaflix streams request failed: {error} [{}]",
+                        crate::logging::sanitize_url(&api_url)
+                    );
                 }
             }
         }

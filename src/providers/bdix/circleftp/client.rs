@@ -7,6 +7,7 @@ use crate::providers::models::{
 };
 
 use super::parser::{CircleFtpSearchResponse, circleftp_search_to_catalog};
+use crate::providers::release_meta::{detect_codec, detect_language, detect_quality};
 
 #[derive(Debug, Error)]
 pub enum CircleFtpError {
@@ -128,21 +129,7 @@ impl CircleFtpClient {
 
         let t_lower = title_full.to_lowercase();
 
-        let audios = [
-            ("hindi", "Hindi"),
-            ("bengali", "Bengali"),
-            ("bangla", "Bengali"),
-            ("english", "English"),
-            ("tamil", "Tamil"),
-            ("telugu", "Telugu"),
-            ("malayalam", "Malayalam"),
-            ("korean", "Korean"),
-            ("dual audio", "Dual Audio"),
-            ("multi audio", "Multi Audio"),
-        ]
-        .iter()
-        .find(|(k, _)| t_lower.contains(k))
-        .map(|(_, v)| v.to_string());
+        let audios = detect_language(title_full);
 
         let prints = [
             ("cam", "CAM"),
@@ -211,46 +198,13 @@ impl CircleFtpClient {
         let mut releases = Vec::new();
         let r#type = json.get("type").and_then(|v| v.as_str()).unwrap_or("");
 
-        let quality_str = json.get("quality").and_then(|v| v.as_str()).unwrap_or("HD");
-        let quality = if quality_str.to_lowercase().contains("1080p") {
-            Some("1080p".to_string())
-        } else if quality_str.to_lowercase().contains("720p") {
-            Some("720p".to_string())
-        } else if quality_str.to_lowercase().contains("4k")
-            || quality_str.to_lowercase().contains("2160p")
-        {
-            Some("4k".to_string())
-        } else {
-            Some(quality_str.to_string())
-        };
+        let quality_str = json.get("quality").and_then(|v| v.as_str()).unwrap_or("");
+        let quality = detect_quality(quality_str);
 
         let title_str = json.get("title").and_then(|v| v.as_str()).unwrap_or("");
 
-        let t_lower = title_str.to_lowercase();
-
-        let codec = [
-            ("x264", "x264"),
-            ("h264", "x264"),
-            ("x265", "HEVC"),
-            ("hevc", "HEVC"),
-            ("av1", "AV1"),
-        ]
-        .iter()
-        .find(|(k, _)| t_lower.contains(k))
-        .map(|(_, v)| v.to_string());
-
-        let language = [
-            ("hindi", "Hindi"),
-            ("bengali", "Bengali"),
-            ("bangla", "Bengali"),
-            ("english", "English"),
-            ("tamil", "Tamil"),
-            ("telugu", "Telugu"),
-            ("malayalam", "Malayalam"),
-        ]
-        .iter()
-        .find(|(k, _)| t_lower.contains(k))
-        .map(|(_, v)| v.to_string());
+        let codec = detect_codec(title_str);
+        let language = detect_language(title_str);
 
         if r#type == "series" {
             if let (Some(target_s), Some(target_e)) = (season, episode) {

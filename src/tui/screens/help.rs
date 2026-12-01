@@ -116,6 +116,34 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
             Span::styled("Download Video Stream", theme.text),
         ]));
         help_text.push(Line::from(vec![
+            Span::styled("    [*]            ", theme.header),
+            Span::styled("Favorite / Unfavorite (Home)", theme.text),
+        ]));
+        help_text.push(Line::from(vec![
+            Span::styled("    [f]            ", theme.header),
+            Span::styled("Favorite / Unfavorite (Details)", theme.text),
+        ]));
+        help_text.push(Line::from(vec![
+            Span::styled("    [m]            ", theme.header),
+            Span::styled("More Like This (Details)", theme.text),
+        ]));
+        help_text.push(Line::from(vec![
+            Span::styled("    [w]            ", theme.header),
+            Span::styled("Add / Remove Watchlist", theme.text),
+        ]));
+        help_text.push(Line::from(vec![
+            Span::styled("    [s]            ", theme.header),
+            Span::styled("Search OpenSubtitles (Details)", theme.text),
+        ]));
+        help_text.push(Line::from(vec![
+            Span::styled("    /favorites     ", theme.header),
+            Span::styled("Favorited Titles", theme.text),
+        ]));
+        help_text.push(Line::from(vec![
+            Span::styled("    /watchlist     ", theme.header),
+            Span::styled("Watchlist Titles", theme.text),
+        ]));
+        help_text.push(Line::from(vec![
             Span::styled("    /browse        ", theme.header),
             Span::styled("Browse Addon Catalogs", theme.text),
         ]));
@@ -156,12 +184,44 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
             Span::styled("Download Episode / Season Batch", theme.text),
         ]));
         help_text.push(Line::from(vec![
+            Span::styled("    [*]            ", theme.header),
+            Span::styled("Favorite / Unfavorite (Home)", theme.text),
+        ]));
+        help_text.push(Line::from(vec![
+            Span::styled("    [f]            ", theme.header),
+            Span::styled("Favorite / Unfavorite (Details)", theme.text),
+        ]));
+        help_text.push(Line::from(vec![
+            Span::styled("    [m]            ", theme.header),
+            Span::styled("More Like This (Details)", theme.text),
+        ]));
+        help_text.push(Line::from(vec![
+            Span::styled("    [w]            ", theme.header),
+            Span::styled("Add / Remove Watchlist", theme.text),
+        ]));
+        help_text.push(Line::from(vec![
+            Span::styled("    [s]            ", theme.header),
+            Span::styled("Search OpenSubtitles (Details)", theme.text),
+        ]));
+        help_text.push(Line::from(vec![
+            Span::styled("    [d]            ", theme.header),
+            Span::styled("Remove from Continue Watching", theme.text),
+        ]));
+        help_text.push(Line::from(vec![
             Span::styled("    /browse        ", theme.header),
             Span::styled("Browse Movies & Series Categories", theme.text),
         ]));
         help_text.push(Line::from(vec![
             Span::styled("    /history       ", theme.header),
             Span::styled("Watch History", theme.text),
+        ]));
+        help_text.push(Line::from(vec![
+            Span::styled("    /favorites     ", theme.header),
+            Span::styled("Favorited Titles", theme.text),
+        ]));
+        help_text.push(Line::from(vec![
+            Span::styled("    /watchlist     ", theme.header),
+            Span::styled("Watchlist Titles", theme.text),
         ]));
         help_text.push(Line::from(vec![
             Span::styled("    [r]            ", theme.header),
@@ -195,6 +255,42 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
         Span::styled("    /toggle-update ", theme.header),
         Span::styled("Toggle Auto Updates on Startup", theme.text),
     ]));
+    help_text.push(Line::from(vec![
+        Span::styled("    /toggle-autoplay", theme.header),
+        Span::styled("Toggle Autoplay Next Episode", theme.text),
+    ]));
+    help_text.push(Line::from(vec![
+        Span::styled("    /toggle-source-retry", theme.header),
+        Span::styled("Toggle Auto-Retry On Source Failure", theme.text),
+    ]));
+    help_text.push(Line::from(vec![
+        Span::styled("    /toggle-unified-search", theme.header),
+        Span::styled("Toggle Searching All Providers At Once", theme.text),
+    ]));
+    help_text.push(Line::from(vec![
+        Span::styled("    /stats         ", theme.header),
+        Span::styled("Watch Stats Summary", theme.text),
+    ]));
+    help_text.push(Line::from(vec![
+        Span::styled("    /logs          ", theme.header),
+        Span::styled("View Recent Log Entries", theme.text),
+    ]));
+    help_text.push(Line::from(vec![
+        Span::styled("    /settings      ", theme.header),
+        Span::styled("View Current Settings", theme.text),
+    ]));
+    help_text.push(Line::from(vec![
+        Span::styled("    /export        ", theme.header),
+        Span::styled("Back Up Favorites & History", theme.text),
+    ]));
+    help_text.push(Line::from(vec![
+        Span::styled("    /export-history", theme.header),
+        Span::styled("Export Watch History as CSV", theme.text),
+    ]));
+    help_text.push(Line::from(vec![
+        Span::styled("    /import        ", theme.header),
+        Span::styled("Restore Favorites & History", theme.text),
+    ]));
     if !state.is_tv_mode && !state.is_addon_mode {
         help_text.push(Line::from(vec![
             Span::styled("    /enable-bdix   ", theme.header),
@@ -206,9 +302,41 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
         ]));
     }
     help_text.push(Line::from(vec![
+        Span::styled("    /enable-streaming", theme.header),
+        Span::styled("Enable Streaming Mode Navigation", theme.text),
+    ]));
+    help_text.push(Line::from(vec![
+        Span::styled("    /disable-streaming", theme.header),
+        Span::styled("Disable Streaming Mode Navigation", theme.text),
+    ]));
+    help_text.push(Line::from(vec![
+        Span::styled("    /enable-tv     ", theme.header),
+        Span::styled("Enable TV Mode Navigation", theme.text),
+    ]));
+    help_text.push(Line::from(vec![
+        Span::styled("    /disable-tv    ", theme.header),
+        Span::styled("Disable TV Mode Navigation", theme.text),
+    ]));
+    help_text.push(Line::from(vec![
+        Span::styled("    /enable-addons ", theme.header),
+        Span::styled("Enable Addon Mode Navigation", theme.text),
+    ]));
+    help_text.push(Line::from(vec![
+        Span::styled("    /disable-addons", theme.header),
+        Span::styled("Disable Addon Mode Navigation", theme.text),
+    ]));
+    help_text.push(Line::from(vec![
         Span::styled("    /github        ", theme.header),
         Span::styled("Open GitHub Repository", theme.text),
     ]));
+
+    if state.tmdb_available {
+        help_text.push(Line::from(vec![]));
+        help_text.push(Line::from(vec![Span::styled(
+            "  This product uses the TMDB API but is not endorsed or certified by TMDB.",
+            theme.text_dim,
+        )]));
+    }
 
     let content_width = help_text.iter().map(Line::width).max().unwrap_or(42) as u16;
     let total_lines = help_text.len() as u16;

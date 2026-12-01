@@ -25,6 +25,80 @@ pub enum AppMode {
     Addon,
 }
 
+/// The editable "save to" folder shown before a download starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DownloadPrompt {
+    /// Downloading a whole season rather than one file.
+    pub season: bool,
+    pub input: String,
+    /// Cursor position, counted in characters.
+    pub cursor: usize,
+    pub error: Option<String>,
+}
+
+impl DownloadPrompt {
+    pub fn new(season: bool, input: String) -> Self {
+        let cursor = input.chars().count();
+        Self {
+            season,
+            input,
+            cursor,
+            error: None,
+        }
+    }
+
+    fn byte_index(&self) -> usize {
+        self.input
+            .char_indices()
+            .nth(self.cursor)
+            .map_or(self.input.len(), |(index, _)| index)
+    }
+
+    pub fn insert(&mut self, character: char) {
+        let index = self.byte_index();
+        self.input.insert(index, character);
+        self.cursor += 1;
+        self.error = None;
+    }
+
+    pub fn delete(&mut self) {
+        let index = self.byte_index();
+        if index < self.input.len() {
+            self.input.remove(index);
+            self.error = None;
+        }
+    }
+
+    pub fn backspace(&mut self) {
+        if self.cursor > 0 {
+            self.cursor -= 1;
+            self.delete();
+        }
+    }
+
+    pub fn move_left(&mut self) {
+        self.cursor = self.cursor.saturating_sub(1);
+    }
+
+    pub fn move_right(&mut self) {
+        self.cursor = (self.cursor + 1).min(self.input.chars().count());
+    }
+
+    pub fn move_home(&mut self) {
+        self.cursor = 0;
+    }
+
+    pub fn move_end(&mut self) {
+        self.cursor = self.input.chars().count();
+    }
+
+    pub fn clear(&mut self) {
+        self.input.clear();
+        self.cursor = 0;
+        self.error = None;
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputMode {
     Normal,
@@ -35,7 +109,9 @@ pub use crate::models::{
     BrowseMetric, BrowseMetrics, BrowsePreset, Notification, NotificationKind, SearchResult,
     SubjectStreamPool,
 };
-pub use crate::service::{caption_options, caption_url_for, stype, subject_id};
+pub use crate::service::{
+    caption_options, caption_url_for, stype, subject_id, total_episode_count,
+};
 
 pub struct AppState {
     pub active_provider: ProviderKind,
@@ -65,10 +141,13 @@ pub struct AppState {
     pub selected_resources: Option<serde_json::Value>,
     pub stream_pool: std::collections::HashMap<String, SubjectStreamPool>,
     pub fetch_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    pub show_season_download_confirm: bool,
-    pub season_download_confirm_yes_selected: bool,
-    pub show_episode_download_confirm: bool,
-    pub episode_download_confirm_yes_selected: bool,
+    pub download_prompt: Option<DownloadPrompt>,
+    /// Folder chosen in the "save to" prompt for the current download or queue.
+    pub download_folder: Option<std::path::PathBuf>,
+    /// File being written, so a failure can tell how much of it was saved.
+    pub download_destination: Option<std::path::PathBuf>,
+    /// Bytes saved at the last failure, and failures since that last grew.
+    pub download_resume: (u64, usize),
     pub is_waiting_for_download_stream: bool,
     pub is_fetching_streams: bool,
     pub stream_error: Option<String>,
@@ -108,6 +187,9 @@ pub struct AppState {
     pub image_cache: lru::LruCache<String, std::sync::Arc<image::DynamicImage>>,
 
     pub show_help: bool,
+    pub show_stats: bool,
+    pub show_logs: bool,
+    pub show_settings: bool,
     pub visible_items: usize,
 
     pub active_resource_request: u64,
@@ -130,6 +212,8 @@ pub struct AppState {
     pub is_resolving_playback: bool,
     pub is_playing: bool,
     pub last_playback_launch: std::time::Instant,
+    pub playback_generation: u64,
+    pub playback_stop: Option<tokio::sync::oneshot::Sender<()>>,
     pub status_message: String,
     pub status_timer: usize,
     pub notifications: std::collections::VecDeque<crate::tui::overlay::Notification>,
@@ -139,7 +223,6 @@ pub struct AppState {
     pub manual_update_check: bool,
     pub is_checking_updates: bool,
     pub is_updating: bool,
-    pub update_release: Option<crate::updater::Release>,
 
     pub download_progress: Option<f64>,
     pub download_status: Option<String>,
@@ -182,6 +265,57 @@ pub struct AppState {
     pub addon_input_buffer: String,
     pub addon_input_cursor: usize,
     pub history: crate::history::HistoryManager,
+    pub favorites: crate::favorites::FavoritesManager,
+    pub watchlist: crate::watchlist::WatchlistManager,
+    pub favorites_focus: bool,
+    pub favorites_landing_state: ListState,
+    pub continue_watching_focus: bool,
+    pub continue_watching_landing_state: ListState,
+    pub autoplay_next_episode: bool,
+    pub pending_autoplay_resource_index: Option<usize>,
+    pub last_episode_check: u64,
+    pub auto_retry_failed_source: bool,
+    pub unified_search_enabled: bool,
+    pub active_unified_search_request: u64,
+    /// Snapshot taken unconditionally in `launch_player`: (subject_id,
+    /// season, episode, resource_index, playback_generation). Lets
+    /// `PlayerCrashed` offer the next resource in `selected_resources`
+    /// without re-fetching, and lets it verify the crash still belongs to
+    /// the attempt the user is currently looking at.
+    pub last_playback_attempt: Option<(String, usize, usize, usize, u64)>,
+    /// Snapshot taken when `Action::DownloadStream` starts resolving a
+    /// link: (subject_id, season, episode, resource_index, subtitle_url).
+    /// Consumed the same way by `Action::DownloadFailed`.
+    pub last_download_attempt: Option<(String, usize, usize, usize, Option<String>)>,
+    pub similar_titles_popup: bool,
+    pub similar_titles_list_state: ListState,
+    pub similar_titles: Vec<crate::tmdb::TmdbMatch>,
+    pub is_loading_similar_titles: bool,
+    pub active_similar_titles_request: u64,
+    pub opensubtitles_popup: bool,
+    pub opensubtitles_list_state: ListState,
+    pub opensubtitles_results: Vec<crate::opensubtitles::SubtitleResult>,
+    pub is_loading_opensubtitles: bool,
+    pub active_opensubtitles_request: u64,
+    /// A subtitle picked via the OpenSubtitles search, used on the next
+    /// playback launch whenever the provider's own flow didn't already
+    /// attach one (4KHDHub/BDIX/Addons never have their own subtitles
+    /// today; a MovieBox title with no captions falls back to this too).
+    /// Sticky across episodes/replays of the same title; cleared on
+    /// `clear_details_state` so it doesn't leak onto an unrelated title.
+    pub manual_subtitle_override: Option<String>,
+    pub episode_watch: crate::episode_watch::EpisodeWatchState,
+    pub new_episode_alerts: std::collections::HashMap<String, u64>,
+
+    pub homepage_shelf_cache: Option<serde_json::Value>,
+    pub homepage_categories: Vec<String>,
+    pub top_movies: Vec<SearchResult>,
+    pub top_movies_focus: bool,
+    pub top_movies_landing_state: ListState,
+    pub active_homepage_category: Option<String>,
+    pub active_fourkhdhub_request: u64,
+    pub tmdb_available: bool,
+    pub opensubtitles_available: bool,
 }
 
 impl Default for AppState {
@@ -212,10 +346,10 @@ impl Default for AppState {
             selected_resources: None,
             stream_pool: std::collections::HashMap::new(),
             fetch_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            show_season_download_confirm: false,
-            season_download_confirm_yes_selected: false,
-            show_episode_download_confirm: false,
-            episode_download_confirm_yes_selected: false,
+            download_prompt: None,
+            download_folder: None,
+            download_destination: None,
+            download_resume: (0, 0),
             is_waiting_for_download_stream: false,
             is_fetching_streams: false,
             stream_error: None,
@@ -251,6 +385,9 @@ impl Default for AppState {
             poster_rows: 3,
             image_cache: lru::LruCache::new(cache_capacity(10)),
             show_help: false,
+            show_stats: false,
+            show_logs: false,
+            show_settings: false,
             visible_items: 10,
             active_resource_request: 0,
             active_search_request: 0,
@@ -275,6 +412,8 @@ impl Default for AppState {
             last_playback_launch: std::time::Instant::now()
                 .checked_sub(std::time::Duration::from_secs(5))
                 .unwrap_or_else(std::time::Instant::now),
+            playback_generation: 0,
+            playback_stop: None,
             status_message: String::new(),
             status_timer: 0,
             notifications: std::collections::VecDeque::new(),
@@ -284,7 +423,6 @@ impl Default for AppState {
             manual_update_check: false,
             is_checking_updates: false,
             is_updating: false,
-            update_release: None,
 
             download_progress: None,
             download_status: None,
@@ -322,6 +460,43 @@ impl Default for AppState {
             addon_input_buffer: String::new(),
             addon_input_cursor: 0,
             history: crate::history::HistoryManager::new(),
+            favorites: crate::favorites::FavoritesManager::new(),
+            watchlist: crate::watchlist::WatchlistManager::new(),
+            favorites_focus: false,
+            favorites_landing_state: ListState::default(),
+            continue_watching_focus: false,
+            continue_watching_landing_state: ListState::default(),
+            autoplay_next_episode: true,
+            pending_autoplay_resource_index: None,
+            last_episode_check: 0,
+            auto_retry_failed_source: true,
+            unified_search_enabled: false,
+            active_unified_search_request: 0,
+            last_playback_attempt: None,
+            last_download_attempt: None,
+            similar_titles_popup: false,
+            similar_titles_list_state: ListState::default(),
+            similar_titles: Vec::new(),
+            is_loading_similar_titles: false,
+            active_similar_titles_request: 0,
+            opensubtitles_popup: false,
+            opensubtitles_list_state: ListState::default(),
+            opensubtitles_results: Vec::new(),
+            is_loading_opensubtitles: false,
+            active_opensubtitles_request: 0,
+            manual_subtitle_override: None,
+            episode_watch: crate::episode_watch::EpisodeWatchState::new(),
+            new_episode_alerts: std::collections::HashMap::new(),
+
+            homepage_shelf_cache: None,
+            homepage_categories: Vec::new(),
+            top_movies: Vec::new(),
+            top_movies_focus: false,
+            top_movies_landing_state: ListState::default(),
+            active_homepage_category: None,
+            active_fourkhdhub_request: 0,
+            tmdb_available: false,
+            opensubtitles_available: false,
         }
     }
 }
@@ -401,6 +576,7 @@ impl AppState {
         self.preview_loading = false;
         self.active_browse_preset = None;
         self.active_addon_catalog = None;
+        self.active_homepage_category = None;
         self.browse_metrics.clear();
         self.poster_image = None;
         self.poster_protocol = None;
@@ -408,6 +584,12 @@ impl AppState {
         self.in_flight_posters.clear();
         self.search_list_state.select(None);
         self.is_homepage_mode = false;
+        self.favorites_focus = false;
+        self.favorites_landing_state.select(None);
+        self.continue_watching_focus = false;
+        self.continue_watching_landing_state.select(None);
+        self.top_movies_focus = false;
+        self.top_movies_landing_state.select(None);
     }
 
     pub fn clear_details_state(&mut self) {
@@ -416,6 +598,19 @@ impl AppState {
         self.selected_resources = None;
         self.is_fetching_streams = false;
         self.pending_episode_fetch = None;
+        self.pending_autoplay_resource_index = None;
+        self.last_playback_attempt = None;
+        self.last_download_attempt = None;
+        self.download_prompt = None;
+        self.similar_titles_popup = false;
+        self.similar_titles.clear();
+        self.similar_titles_list_state.select(None);
+        self.is_loading_similar_titles = false;
+        self.opensubtitles_popup = false;
+        self.opensubtitles_results.clear();
+        self.opensubtitles_list_state.select(None);
+        self.is_loading_opensubtitles = false;
+        self.manual_subtitle_override = None;
         self.stream_error = None;
         self.available_seasons.clear();
         self.available_episode_numbers.clear();
@@ -424,6 +619,75 @@ impl AppState {
         self.resource_list_state.select(None);
         self.language_list_state.select(None);
         self.details_pane = DetailsPane::Streams;
+    }
+
+    /// Same availability predicate `/history` and `/browse` already use:
+    /// Streaming and Addon modes only.
+    pub fn favorites_available(&self) -> bool {
+        (self.streaming_enabled && !self.is_tv_mode && !self.is_addon_mode)
+            || (self.addons_enabled && self.is_addon_mode)
+    }
+
+    pub fn favorites_landing_visible(&self) -> bool {
+        self.favorites_available() && !self.favorites.items.is_empty()
+    }
+
+    pub fn watchlist_available(&self) -> bool {
+        (self.streaming_enabled && !self.is_tv_mode && !self.is_addon_mode)
+            || (self.addons_enabled && self.is_addon_mode)
+    }
+
+    /// Up to 5 most-recently-favorited titles, newest first. This is the
+    /// fixed set the landing row navigates over; the rest are reachable via
+    /// `/favorites`.
+    pub fn favorites_landing_items(&self) -> Vec<&crate::favorites::FavoriteItem> {
+        let mut items: Vec<&crate::favorites::FavoriteItem> = self.favorites.items.iter().collect();
+        items.sort_by_key(|item| std::cmp::Reverse(item.added_at));
+        items.truncate(5);
+        items
+    }
+
+    pub fn continue_watching_visible(&self) -> bool {
+        self.favorites_available() && !self.continue_watching_items().is_empty()
+    }
+
+    /// Up to 5 most-recently-watched in-progress titles, newest first. This
+    /// is the fixed set the landing row navigates over; the rest are
+    /// reachable via `/history`.
+    pub fn continue_watching_items(&self) -> Vec<&crate::history::WatchHistoryItem> {
+        let mut items: Vec<&crate::history::WatchHistoryItem> = self
+            .history
+            .recent
+            .iter()
+            .filter(|item| item.is_in_progress())
+            .collect();
+        items.sort_by_key(|item| std::cmp::Reverse(item.timestamp));
+        items.truncate(5);
+        items
+    }
+
+    /// Labels for the MovieBox Browse popup: the 4 fixed presets followed by
+    /// whatever curated homepage categories the provider is featuring today
+    /// (fetched once at startup), shown as-is rather than mapped onto a
+    /// fixed genre taxonomy.
+    pub fn browse_menu_labels(&self) -> Vec<String> {
+        let mut labels: Vec<String> = BrowsePreset::ALL
+            .iter()
+            .map(|preset| preset.label().to_string())
+            .collect();
+        labels.extend(self.homepage_categories.iter().cloned());
+        labels
+    }
+
+    pub fn top_movies_landing_visible(&self) -> bool {
+        self.favorites_available() && !self.top_movies.is_empty()
+    }
+
+    /// Up to 5 titles from the provider's own "Top Movies" homepage shelf,
+    /// in the order the provider returned them. The rest are reachable by
+    /// browsing the "Top Movies" category via `/browse`.
+    pub fn top_movies_landing_items(&self) -> Vec<&SearchResult> {
+        self.top_movies.iter().take(5).collect()
     }
 
     pub fn loading_dots(&self) -> &'static str {
@@ -476,6 +740,7 @@ pub enum AddonManagerRow {
     Header(&'static str),
     Addon(usize),
     AddUrl,
+    Curated(usize),
 }
 
 impl AppState {
@@ -505,6 +770,30 @@ impl AppState {
             rows.push(AddonManagerRow::Addon(index));
         }
         rows.push(AddonManagerRow::AddUrl);
+        rows.push(AddonManagerRow::Header("Quick Add"));
+        for index in 0..crate::providers::addons::models::CURATED_ADDONS.len() {
+            rows.push(AddonManagerRow::Curated(index));
+        }
         rows
+    }
+}
+
+#[cfg(test)]
+mod addon_manager_rows_tests {
+    use super::*;
+
+    #[test]
+    fn test_addon_manager_rows_layout_with_no_installed_addons() {
+        let state = AppState::default();
+        let rows = state.addon_manager_rows();
+        let curated_count = crate::providers::addons::models::CURATED_ADDONS.len();
+
+        assert_eq!(rows[0], AddonManagerRow::Header("Installed Addons"));
+        assert_eq!(rows[1], AddonManagerRow::AddUrl);
+        assert_eq!(rows[2], AddonManagerRow::Header("Quick Add"));
+        for i in 0..curated_count {
+            assert_eq!(rows[3 + i], AddonManagerRow::Curated(i));
+        }
+        assert_eq!(rows.len(), 3 + curated_count);
     }
 }

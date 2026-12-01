@@ -9,6 +9,15 @@ impl App {
     pub(super) async fn handle_key(&mut self, key: KeyEvent) -> Option<()> {
         use crossterm::event::{KeyCode, KeyModifiers};
 
+        // The "save to" prompt takes every key, so typing a path can't set off
+        // shortcuts. Ctrl+C still quits.
+        if self.state.download_prompt.is_some()
+            && !(key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c'))
+        {
+            self.handle_download_prompt_key(key);
+            return None;
+        }
+
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             if let KeyCode::Char('c') = key.code {
                 self.action_sender.send(Action::Quit).ok();
@@ -82,7 +91,7 @@ impl App {
                 }
                 KeyCode::Char('o') | KeyCode::Char('O') => {
                     let url = format!(
-                        "https://github.com/mesamirh/MovieBox-Tui/releases/tag/v{}",
+                        "https://github.com/fredIV/MovieBox-Tui/releases/tag/v{}",
                         version
                     );
                     let _ = open::that(&url);
@@ -98,13 +107,17 @@ impl App {
 
         if self.state.show_browse_popup {
             let is_addon = self.state.mode() == crate::tui::state::AppMode::Addon;
+            let is_fourkhdhub =
+                self.state.active_provider == crate::providers::models::ProviderKind::FourKHdHub;
             let total_count = if is_addon {
                 crate::providers::addons::models::curated_catalog_presets(
                     &self.state.installed_addons,
                 )
                 .len()
+            } else if is_fourkhdhub {
+                2 + crate::providers::fourkhdhub::GENRE_CATEGORIES.len()
             } else {
-                crate::tui::state::BrowsePreset::ALL.len()
+                crate::tui::state::BrowsePreset::ALL.len() + self.state.homepage_categories.len()
             };
 
             match key.code {
@@ -137,10 +150,35 @@ impl App {
                                 .send(Action::SelectAddonCatalog(target))
                                 .ok();
                         }
+                    } else if is_fourkhdhub {
+                        if index == 0 {
+                            self.action_sender
+                                .send(Action::SelectFourKHdHubTrending)
+                                .ok();
+                        } else if index == 1 {
+                            self.action_sender
+                                .send(Action::SelectFourKHdHubTopRated)
+                                .ok();
+                        } else if let Some((_, slug)) =
+                            crate::providers::fourkhdhub::GENRE_CATEGORIES.get(index - 2)
+                        {
+                            self.action_sender
+                                .send(Action::SelectFourKHdHubCategory(slug.to_string()))
+                                .ok();
+                        }
                     } else if let Some(preset) =
                         crate::tui::state::BrowsePreset::ALL.get(index).copied()
                     {
                         self.action_sender.send(Action::SelectBrowse(preset)).ok();
+                    } else if let Some(category) = self
+                        .state
+                        .homepage_categories
+                        .get(index - crate::tui::state::BrowsePreset::ALL.len())
+                        .cloned()
+                    {
+                        self.action_sender
+                            .send(Action::SelectHomepageCategory(category))
+                            .ok();
                     }
                 }
                 _ => {}
@@ -559,11 +597,28 @@ impl App {
                                 }
                             }
                         }
+                        KeyCode::Char('*') if self.state.favorites_available() => {
+                            self.action_sender.send(Action::ToggleFavorite).ok();
+                        }
+                        KeyCode::Char('w') | KeyCode::Char('W')
+                            if self.state.watchlist_available() =>
+                        {
+                            self.action_sender.send(Action::ToggleWatchlist).ok();
+                        }
+                        KeyCode::Char('d') | KeyCode::Char('D')
+                            if self.state.continue_watching_focus =>
+                        {
+                            self.action_sender.send(Action::RemoveContinueWatching).ok();
+                        }
                         KeyCode::Char(c)
                             if (key.modifiers.is_empty()
                                 || key.modifiers == KeyModifiers::SHIFT) =>
                         {
                             self.state.input_mode = InputMode::Editing;
+                            self.state.favorites_focus = false;
+                            self.state.favorites_landing_state.select(None);
+                            self.state.continue_watching_focus = false;
+                            self.state.continue_watching_landing_state.select(None);
                             if c == '/' {
                                 self.state.search_query.clear();
                             }
@@ -584,28 +639,8 @@ impl App {
                     KeyCode::BackTab => {
                         self.action_sender.send(Action::BackTabPane).ok();
                     }
-                    KeyCode::Char('y') | KeyCode::Char('Y') => {
-                        if self.state.show_season_download_confirm {
-                            self.action_sender.send(Action::ConfirmDownloadSeason).ok();
-                        } else if self.state.show_episode_download_confirm {
-                            self.action_sender.send(Action::ConfirmDownloadEpisode).ok();
-                        }
-                    }
-                    KeyCode::Char('n') | KeyCode::Char('N') => {
-                        if self.state.show_season_download_confirm {
-                            self.state.show_season_download_confirm = false;
-                        } else if self.state.show_episode_download_confirm {
-                            self.state.show_episode_download_confirm = false;
-                        }
-                    }
                     KeyCode::Esc => {
-                        if self.state.show_season_download_confirm {
-                            self.state.show_season_download_confirm = false;
-                        } else if self.state.show_episode_download_confirm {
-                            self.state.show_episode_download_confirm = false;
-                        } else {
-                            self.action_sender.send(Action::GoBack).ok();
-                        }
+                        self.action_sender.send(Action::GoBack).ok();
                     }
                     KeyCode::Char('q') => {
                         self.action_sender.send(Action::Quit).ok();
@@ -639,6 +674,34 @@ impl App {
                     KeyCode::Char('b') => {
                         self.action_sender.send(Action::GoBack).ok();
                     }
+                    KeyCode::Char('f') | KeyCode::Char('F') => {
+                        if !self.state.subtitle_popup
+                            && !self.state.player_picker_popup
+                            && self.state.favorites_available()
+                        {
+                            self.action_sender.send(Action::ToggleFavorite).ok();
+                        }
+                    }
+                    KeyCode::Char('m') | KeyCode::Char('M') => {
+                        if !self.state.subtitle_popup && !self.state.player_picker_popup {
+                            self.action_sender.send(Action::ShowSimilarTitles).ok();
+                        }
+                    }
+                    KeyCode::Char('w') | KeyCode::Char('W') => {
+                        if !self.state.subtitle_popup
+                            && !self.state.player_picker_popup
+                            && self.state.watchlist_available()
+                        {
+                            self.action_sender.send(Action::ToggleWatchlist).ok();
+                        }
+                    }
+                    KeyCode::Char('s') | KeyCode::Char('S') => {
+                        if !self.state.subtitle_popup && !self.state.player_picker_popup {
+                            self.action_sender
+                                .send(Action::ShowOpenSubtitlesSearch)
+                                .ok();
+                        }
+                    }
 
                     KeyCode::Up => {
                         self.action_sender.send(Action::MoveUp).ok();
@@ -646,37 +709,11 @@ impl App {
                     KeyCode::Down => {
                         self.action_sender.send(Action::MoveDown).ok();
                     }
-                    KeyCode::Left => {
-                        if self.state.show_season_download_confirm {
-                            self.state.season_download_confirm_yes_selected = true;
-                        } else if self.state.show_episode_download_confirm {
-                            self.state.episode_download_confirm_yes_selected = true;
-                        }
-                    }
-                    KeyCode::Right => {
-                        if self.state.show_season_download_confirm {
-                            self.state.season_download_confirm_yes_selected = false;
-                        } else if self.state.show_episode_download_confirm {
-                            self.state.episode_download_confirm_yes_selected = false;
-                        }
-                    }
                     KeyCode::Enter => {
                         let open_with = key
                             .modifiers
                             .contains(crossterm::event::KeyModifiers::SHIFT);
-                        if self.state.show_season_download_confirm {
-                            if self.state.season_download_confirm_yes_selected {
-                                self.action_sender.send(Action::ConfirmDownloadSeason).ok();
-                            } else {
-                                self.state.show_season_download_confirm = false;
-                            }
-                        } else if self.state.show_episode_download_confirm {
-                            if self.state.episode_download_confirm_yes_selected {
-                                self.action_sender.send(Action::ConfirmDownloadEpisode).ok();
-                            } else {
-                                self.state.show_episode_download_confirm = false;
-                            }
-                        } else if self.state.subtitle_popup
+                        if self.state.subtitle_popup
                             || self.state.player_picker_popup
                             || self.state.is_download_subtitle_popup
                         {

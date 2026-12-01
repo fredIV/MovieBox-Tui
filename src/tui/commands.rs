@@ -4,14 +4,25 @@ use crate::tui::state::AppState;
 pub enum SlashCommand {
     Browse,
     History,
+    Stats,
+    Favorites,
+    Watchlist,
     List,
     Config,
     DownloadDir,
     Theme,
     Update,
     ToggleUpdate,
+    ToggleAutoplay,
+    ToggleSourceRetry,
+    ToggleUnifiedSearch,
     ClearCache,
+    Logs,
+    Settings,
     Github,
+    Export,
+    ExportHistory,
+    Import,
     EnableBdix,
     DisableBdix,
     EnableStreaming,
@@ -26,14 +37,25 @@ pub enum SlashCommand {
 pub enum ParsedCommand<'a> {
     Browse,
     History,
+    Stats,
+    Favorites,
+    Watchlist,
     List,
     Config,
     DownloadDir(&'a str),
     Theme,
     Update,
     ToggleUpdate,
+    ToggleAutoplay,
+    ToggleSourceRetry,
+    ToggleUnifiedSearch,
     ClearCache,
+    Logs,
+    Settings,
     Github,
+    Export(&'a str),
+    ExportHistory(&'a str),
+    Import(&'a str),
     EnableBdix,
     DisableBdix,
     EnableStreaming,
@@ -45,17 +67,28 @@ pub enum ParsedCommand<'a> {
 }
 
 impl SlashCommand {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 29] = [
         Self::Browse,
         Self::History,
+        Self::Stats,
+        Self::Favorites,
+        Self::Watchlist,
         Self::List,
         Self::Config,
         Self::DownloadDir,
         Self::Theme,
         Self::Update,
         Self::ToggleUpdate,
+        Self::ToggleAutoplay,
+        Self::ToggleSourceRetry,
+        Self::ToggleUnifiedSearch,
         Self::ClearCache,
+        Self::Logs,
+        Self::Settings,
         Self::Github,
+        Self::Export,
+        Self::ExportHistory,
+        Self::Import,
         Self::EnableBdix,
         Self::DisableBdix,
         Self::EnableStreaming,
@@ -70,14 +103,25 @@ impl SlashCommand {
         match self {
             Self::Browse => "/browse",
             Self::History => "/history",
+            Self::Stats => "/stats",
+            Self::Favorites => "/favorites",
+            Self::Watchlist => "/watchlist",
             Self::List => "/list",
             Self::Config => "/config",
             Self::DownloadDir => "/download-dir",
             Self::Theme => "/theme",
             Self::Update => "/update",
             Self::ToggleUpdate => "/toggle-update",
+            Self::ToggleAutoplay => "/toggle-autoplay",
+            Self::ToggleSourceRetry => "/toggle-source-retry",
+            Self::ToggleUnifiedSearch => "/toggle-unified-search",
             Self::ClearCache => "/clear-cache",
+            Self::Logs => "/logs",
+            Self::Settings => "/settings",
             Self::Github => "/github",
+            Self::Export => "/export",
+            Self::ExportHistory => "/export-history",
+            Self::Import => "/import",
             Self::EnableBdix => "/enable-bdix",
             Self::DisableBdix => "/disable-bdix",
             Self::EnableStreaming => "/enable-streaming",
@@ -93,6 +137,9 @@ impl SlashCommand {
         match self {
             Self::Browse => "Curated, rated & most-watched views",
             Self::History => "Watch history",
+            Self::Stats => "Watch stats summary",
+            Self::Favorites => "Starred titles",
+            Self::Watchlist => "Titles you want to watch",
             Self::List => "Show all TV channels",
             Self::Config => {
                 if state.is_addon_mode {
@@ -105,8 +152,34 @@ impl SlashCommand {
             Self::Theme => "Theme picker",
             Self::Update => "Check for newer release",
             Self::ToggleUpdate => "Toggle automatic update checks",
+            Self::ToggleAutoplay => {
+                if state.autoplay_next_episode {
+                    "Disable autoplaying the next episode"
+                } else {
+                    "Enable autoplaying the next episode"
+                }
+            }
+            Self::ToggleSourceRetry => {
+                if state.auto_retry_failed_source {
+                    "Disable auto-retry on source failure"
+                } else {
+                    "Enable auto-retry on source failure"
+                }
+            }
+            Self::ToggleUnifiedSearch => {
+                if state.unified_search_enabled {
+                    "Disable searching all providers at once"
+                } else {
+                    "Enable searching all providers at once"
+                }
+            }
             Self::ClearCache => "Clear cached data",
+            Self::Logs => "View recent log entries",
+            Self::Settings => "View current settings & configuration",
             Self::Github => "Open project repository",
+            Self::Export => "Back up favorites & history to a file",
+            Self::ExportHistory => "Export watch history as a CSV file",
+            Self::Import => "Restore favorites & history from a backup",
             Self::EnableBdix => "Enable BDIX FTP sources",
             Self::DisableBdix => "Disable BDIX FTP sources",
             Self::EnableStreaming => "Enable Streaming mode navigation",
@@ -128,6 +201,12 @@ impl SlashCommand {
                 (state.streaming_enabled && !state.is_tv_mode && !state.is_addon_mode)
                     || (state.addons_enabled && state.is_addon_mode)
             }
+            Self::Stats => {
+                (state.streaming_enabled && !state.is_tv_mode && !state.is_addon_mode)
+                    || (state.addons_enabled && state.is_addon_mode)
+            }
+            Self::Favorites => state.favorites_available(),
+            Self::Watchlist => state.watchlist_available(),
             Self::List => state.tv_enabled && state.is_tv_mode,
             Self::Config => {
                 (state.tv_enabled && state.is_tv_mode)
@@ -155,8 +234,16 @@ impl SlashCommand {
             | Self::Theme
             | Self::Update
             | Self::ToggleUpdate
+            | Self::ToggleAutoplay
+            | Self::ToggleSourceRetry
+            | Self::ToggleUnifiedSearch
             | Self::ClearCache
-            | Self::Github => true,
+            | Self::Logs
+            | Self::Settings
+            | Self::Github
+            | Self::Export
+            | Self::ExportHistory
+            | Self::Import => true,
         }
     }
 
@@ -220,14 +307,25 @@ impl SlashCommand {
         match command_name.to_ascii_lowercase().as_str() {
             "/browse" => Some(ParsedCommand::Browse),
             "/history" => Some(ParsedCommand::History),
+            "/stats" => Some(ParsedCommand::Stats),
+            "/favorites" => Some(ParsedCommand::Favorites),
+            "/watchlist" => Some(ParsedCommand::Watchlist),
             "/list" => Some(ParsedCommand::List),
             "/config" => Some(ParsedCommand::Config),
             "/download-dir" => Some(ParsedCommand::DownloadDir(arg)),
             "/theme" => Some(ParsedCommand::Theme),
             "/update" => Some(ParsedCommand::Update),
             "/toggle-update" => Some(ParsedCommand::ToggleUpdate),
+            "/toggle-autoplay" => Some(ParsedCommand::ToggleAutoplay),
+            "/toggle-source-retry" => Some(ParsedCommand::ToggleSourceRetry),
+            "/toggle-unified-search" => Some(ParsedCommand::ToggleUnifiedSearch),
+            "/logs" => Some(ParsedCommand::Logs),
+            "/settings" => Some(ParsedCommand::Settings),
             "/clear-cache" => Some(ParsedCommand::ClearCache),
             "/github" => Some(ParsedCommand::Github),
+            "/export" => Some(ParsedCommand::Export(arg)),
+            "/export-history" => Some(ParsedCommand::ExportHistory(arg)),
+            "/import" => Some(ParsedCommand::Import(arg)),
             "/enable-bdix" => Some(ParsedCommand::EnableBdix),
             "/disable-bdix" => Some(ParsedCommand::DisableBdix),
             "/enable-streaming" => Some(ParsedCommand::EnableStreaming),
@@ -307,6 +405,26 @@ mod tests {
         state.is_tv_mode = true;
         let tv_sug = SlashCommand::suggest(&state, "/download-dir");
         assert!(tv_sug.contains(&"/download-dir reset".to_string()));
+    }
+
+    #[test]
+    fn test_favorites_command_parses_and_is_available_by_default() {
+        let state = AppState::default();
+        assert_eq!(
+            SlashCommand::parse("/favorites"),
+            Some(ParsedCommand::Favorites)
+        );
+        assert!(SlashCommand::Favorites.is_available(&state));
+        assert_eq!(SlashCommand::Favorites.name(), "/favorites");
+    }
+
+    #[test]
+    fn test_favorites_command_unavailable_in_tv_mode() {
+        let state = AppState {
+            is_tv_mode: true,
+            ..Default::default()
+        };
+        assert!(!SlashCommand::Favorites.is_available(&state));
     }
 
     #[test]

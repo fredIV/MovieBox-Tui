@@ -351,15 +351,34 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &mut AppState, theme: &Theme) 
     }
 
     let display_title = title.to_string();
+    let details_subject_id = state.active_subject_id.as_deref().unwrap_or("");
+    let is_favorited = state
+        .favorites
+        .is_favorite(&crate::models::SubjectIdentity {
+            provider: subject_provider(state, details_subject_id).cache_key(),
+            subject_id: details_subject_id,
+            title: &title,
+            stype: type_val,
+            release_year: year,
+        });
 
-    let title_line = Line::from(vec![
-        Span::styled(
-            display_title,
-            theme.text.add_modifier(ratatui::style::Modifier::BOLD),
-        ),
-        Span::styled("   ", theme.text),
-        Span::styled(format!("★ IMDb {}", imdb_rating), theme.rating),
-    ]);
+    let mut title_spans = Vec::new();
+    if is_favorited {
+        title_spans.push(Span::styled(
+            if state.basic_terminal { "* " } else { "★ " },
+            theme.rating,
+        ));
+    }
+    title_spans.push(Span::styled(
+        display_title,
+        theme.text.add_modifier(ratatui::style::Modifier::BOLD),
+    ));
+    title_spans.push(Span::styled("   ", theme.text));
+    title_spans.push(Span::styled(
+        format!("★ IMDb {}", imdb_rating),
+        theme.rating,
+    ));
+    let title_line = Line::from(title_spans);
 
     let duration_str = if duration.is_empty() || duration == "N/A" {
         "".to_string()
@@ -399,6 +418,16 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &mut AppState, theme: &Theme) 
                 metadata.push("[✓ Watched]".to_string());
             }
         }
+    }
+    if state.favorites_available() {
+        metadata.push(
+            if is_favorited {
+                "[f] Unfavorite"
+            } else {
+                "[f] Favorite"
+            }
+            .to_string(),
+        );
     }
     metadata.retain(|s| !s.trim().is_empty());
     let meta_line = Line::from(vec![Span::styled(
@@ -1200,48 +1229,97 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &mut AppState, theme: &Theme) 
         );
     }
 
-    if state.show_season_download_confirm {
-        let season_idx = state.selected_season;
-        let eps_count = if season_idx > 0 && season_idx <= state.available_episode_numbers.len() {
-            state.available_episode_numbers[season_idx - 1].len()
+    if state.similar_titles_popup {
+        let items: Vec<String> = if state.is_loading_similar_titles {
+            vec!["Loading...".to_string()]
         } else {
-            0
+            state
+                .similar_titles
+                .iter()
+                .map(|m| {
+                    let year = if m.year.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({})", m.year)
+                    };
+                    format!("{}{} · \u{2605} {:.1}", m.title, year, m.rating)
+                })
+                .collect()
         };
-        crate::tui::overlay::confirmation(
+        crate::tui::overlay::picker(
             frame,
             area,
-            "Download season",
-            &[
-                Line::from(format!("Season {season_idx}")),
-                Line::from(format!("{eps_count} episodes")),
-            ],
-            state.season_download_confirm_yes_selected,
+            &items,
+            &mut state.similar_titles_list_state,
+            crate::tui::overlay::PickerSpec {
+                title: "More Like This",
+                confirm_label: "Search",
+                minimum_width: 36,
+            },
             theme,
             state.basic_terminal,
         );
-    } else if state.show_episode_download_confirm {
-        let season_idx = state.selected_season;
-        let ep_idx = state.selected_episode;
-        let mut summary = if type_val == 2 {
-            vec![Line::from(format!(
-                "Season {season_idx} · Episode {ep_idx}"
-            ))]
+    }
+
+    if state.opensubtitles_popup {
+        let items: Vec<String> = if state.is_loading_opensubtitles {
+            vec!["Searching OpenSubtitles...".to_string()]
         } else {
-            vec![Line::from("Download this movie")]
+            state
+                .opensubtitles_results
+                .iter()
+                .map(|r| format!("[{}] {}", r.language, r.release))
+                .collect()
         };
-        if let Some(stream) = selected_stream_summary(state) {
-            summary.push(Line::from(stream));
-        }
-        crate::tui::overlay::confirmation(
+        crate::tui::overlay::picker(
             frame,
             area,
+            &items,
+            &mut state.opensubtitles_list_state,
+            crate::tui::overlay::PickerSpec {
+                title: "OpenSubtitles",
+                confirm_label: "Use",
+                minimum_width: 40,
+            },
+            theme,
+            state.basic_terminal,
+        );
+    }
+
+    if let Some(prompt) = &state.download_prompt {
+        let season = state.selected_season;
+        let mut summary = Vec::new();
+        let title = if prompt.season {
+            let episodes = state
+                .available_seasons
+                .iter()
+                .position(|s| s.get("se").and_then(|v| v.as_u64()) == Some(season as u64))
+                .and_then(|index| state.available_episode_numbers.get(index))
+                .map_or(0, Vec::len);
+            summary.push(Line::from(format!("Season {season} · {episodes} episodes")));
+            "Download season"
+        } else {
+            if type_val == 2 {
+                summary.push(Line::from(format!(
+                    "Season {season} · Episode {}",
+                    state.selected_episode
+                )));
+            }
+            if let Some(stream) = selected_stream_summary(state) {
+                summary.push(Line::from(stream));
+            }
             if type_val == 2 {
                 "Download episode"
             } else {
                 "Download movie"
-            },
+            }
+        };
+        crate::tui::overlay::path_prompt(
+            frame,
+            area,
+            title,
             &summary,
-            state.episode_download_confirm_yes_selected,
+            prompt,
             theme,
             state.basic_terminal,
         );

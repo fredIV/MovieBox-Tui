@@ -1,9 +1,11 @@
 use reqwest::{
     Client, StatusCode,
-    header::{ACCEPT_RANGES, CONTENT_RANGE, ETAG, IF_RANGE, LAST_MODIFIED, RANGE},
+    header::{ACCEPT_RANGES, CONTENT_RANGE, CONTENT_TYPE, RANGE},
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeMap,
+    io::SeekFrom,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -12,9 +14,17 @@ use std::{
     time::{Duration, Instant},
 };
 use thiserror::Error;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
+/// Failures in a row without real progress before a transfer gives up.
 const MAX_ATTEMPTS: usize = 4;
+/// Saving at least this much between two failures counts as real progress, so
+/// a connection that keeps dropping but keeps moving is not abandoned.
+const PROGRESS_RESET_BYTES: u64 = 1024 * 1024;
+/// How much of the saved data is fetched again and compared before resuming.
+const VERIFY_BYTES: u64 = 64 * 1024;
+const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+const FOLDER_MEMORY_FILE: &str = "download_folders.json";
 const SEGMENT_THRESHOLD: u64 = 32 * 1024 * 1024;
 const MAX_SEGMENTS: usize = 8;
 pub const DEFAULT_STREAM_NAME: &str = "MovieBox-Tui_Stream";
@@ -83,21 +93,35 @@ pub enum DownloadError {
     Incomplete { downloaded: u64, expected: u64 },
     #[error("download paused")]
     Paused,
+    #[error("connection stalled")]
+    Stalled,
+    #[error("the server would not resume from the saved position")]
+    RangeIgnored,
+    #[error("this link serves a different file from the saved part")]
+    DifferentFile,
+    #[error("the server sent a web page instead of the file")]
+    WebPage,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct ResumeMetadata {
-    etag: Option<String>,
-    last_modified: Option<String>,
     total: Option<u64>,
     segments: Option<usize>,
+    /// The server has offered byte ranges for this file before.
+    #[serde(default)]
+    ranges: bool,
 }
 
+/// Downloads `url` to `destination`, continuing from whatever is already saved
+/// there. When the saved data turns out to belong to another file it is
+/// replaced, unless `keep_saved` is set, in which case that is an error and the
+/// saved data is left alone.
 pub async fn download<F>(
     client: &Client,
     url: &str,
     destination: &Path,
     cancel: Arc<AtomicBool>,
+    keep_saved: bool,
     mut report: F,
 ) -> Result<DownloadOutcome, DownloadError>
 where
@@ -110,28 +134,59 @@ where
     let mut last_report = Instant::now() - Duration::from_secs(1);
     let mut last_error = None;
     let mut segmented_disabled = false;
+    let mut partial_verified = false;
+    let mut failures = 0;
 
-    for attempt in 1..=MAX_ATTEMPTS {
+    while failures < MAX_ATTEMPTS {
+        let attempt = failures + 1;
         if cancel.load(Ordering::Relaxed) {
             return Ok(DownloadOutcome::Paused {
-                bytes: file_len(&partial).await,
+                bytes: saved_progress(destination).0,
             });
         }
 
         let mut offset = file_len(&partial).await;
+
+        // Only ever append to bytes that came from this same file.
+        if offset > 0 && !partial_verified {
+            match tail_matches(client, url, &partial, 0, metadata.total).await {
+                Ok(true) => partial_verified = true,
+                Ok(false) if keep_saved => {
+                    last_error = Some(DownloadError::DifferentFile);
+                    failures += 1;
+                    retry_delay(failures).await;
+                    continue;
+                }
+                Ok(false) => {
+                    log::warn!("saved partial belongs to a different file; starting over");
+                    truncate(&partial).await?;
+                    metadata = ResumeMetadata::default();
+                    write_metadata(&metadata_path, &metadata).await?;
+                    offset = 0;
+                }
+                // A server that never offered ranges can only start over,
+                // which the request below takes care of.
+                Err(DownloadError::RangeIgnored) if !metadata.ranges => {}
+                Err(error) => {
+                    last_error = Some(error);
+                    failures += 1;
+                    retry_delay(failures).await;
+                    continue;
+                }
+            }
+        }
+
         let mut request = client.get(url);
         if offset > 0 {
             request = request.header(RANGE, format!("bytes={offset}-"));
-            if let Some(validator) = metadata.etag.as_ref().or(metadata.last_modified.as_ref()) {
-                request = request.header(IF_RANGE, validator);
-            }
         }
 
         let response = match request.send().await {
             Ok(response) => response,
             Err(error) => {
                 last_error = Some(DownloadError::Network(error));
-                retry_delay(attempt).await;
+                failures += 1;
+                retry_delay(failures).await;
                 continue;
             }
         };
@@ -141,59 +196,99 @@ where
             finalize(&partial, &metadata_path, destination).await?;
             return Ok(DownloadOutcome::Completed { bytes: offset });
         }
-        if !response.status().is_success() {
-            last_error = Some(DownloadError::Http(response.status()));
-            retry_delay(attempt).await;
+        if !response.status().is_success() || is_web_page(&response) {
+            last_error = Some(if response.status().is_success() {
+                DownloadError::WebPage
+            } else {
+                DownloadError::Http(response.status())
+            });
+            failures += 1;
+            retry_delay(failures).await;
             continue;
         }
 
-        if !segmented_disabled
-            && offset == 0
+        let resume_segments = metadata.segments.is_some() && segment_bytes(destination).await > 0;
+        let start_segments = !segmented_disabled
             && response.status() == StatusCode::OK
-            && response
-                .headers()
-                .get(ACCEPT_RANGES)
-                .and_then(|value| value.to_str().ok())
-                .is_some_and(|value| value.eq_ignore_ascii_case("bytes"))
+            && accepts_ranges(&response)
             && response
                 .content_length()
-                .is_some_and(|total| total >= SEGMENT_THRESHOLD)
-        {
-            let total = response.content_length().unwrap_or_default();
-            let segments = segment_count(total);
-            let current_metadata = ResumeMetadata {
-                etag: header_string(&response, ETAG),
-                last_modified: header_string(&response, LAST_MODIFIED),
-                total: Some(total),
-                segments: Some(segments),
-            };
-            if !metadata_matches(&metadata, &current_metadata) {
-                remove_segment_files(destination).await;
-            }
-            write_metadata(&metadata_path, &current_metadata).await?;
+                .is_some_and(|total| total >= SEGMENT_THRESHOLD);
+
+        if offset == 0 && (resume_segments || start_segments) {
+            let advertised = response
+                .content_length()
+                .filter(|_| response.status() == StatusCode::OK);
             drop(response);
-            match download_segmented(
+            let Some(total) = advertised.or(metadata.total) else {
+                remove_segment_files(destination).await;
+                metadata = ResumeMetadata::default();
+                continue;
+            };
+
+            if resume_segments {
+                let same_file = if metadata.total == Some(total) {
+                    let segments = metadata.segments.unwrap_or_default();
+                    match segments_match(client, url, destination, total, segments).await {
+                        Ok(same) => same,
+                        Err(error) => {
+                            last_error = Some(error);
+                            failures += 1;
+                            retry_delay(failures).await;
+                            continue;
+                        }
+                    }
+                } else {
+                    false
+                };
+                if !same_file && keep_saved {
+                    last_error = Some(DownloadError::DifferentFile);
+                    failures += 1;
+                    retry_delay(failures).await;
+                    continue;
+                }
+                if !same_file {
+                    log::warn!("saved segments belong to a different file; starting over");
+                    remove_segment_files(destination).await;
+                    metadata = ResumeMetadata::default();
+                    write_metadata(&metadata_path, &metadata).await?;
+                    continue;
+                }
+            } else {
+                remove_segment_files(destination).await;
+                metadata = ResumeMetadata {
+                    total: Some(total),
+                    segments: Some(segment_count(total)),
+                    ranges: true,
+                };
+                write_metadata(&metadata_path, &metadata).await?;
+            }
+
+            let result = download_segmented(
                 client,
                 url,
                 destination,
                 &metadata_path,
-                current_metadata,
+                metadata.clone(),
                 cancel.clone(),
                 &mut report,
             )
-            .await
-            {
-                Err(DownloadError::InvalidRange(_)) => {
-                    remove_segment_files(destination).await;
-                    metadata = ResumeMetadata::default();
-                    write_metadata(&metadata_path, &metadata).await?;
-                    segmented_disabled = true;
-                    continue;
-                }
-                result => return result,
+            .await;
+            // With nothing saved, the host may simply refuse parallel
+            // requests, so fall back to one connection. Once anything is
+            // saved, keep it and report the failure instead.
+            if result.is_err() && segment_bytes(destination).await == 0 {
+                remove_segment_files(destination).await;
+                metadata = ResumeMetadata::default();
+                write_metadata(&metadata_path, &metadata).await?;
+                segmented_disabled = true;
+                continue;
             }
+            return result;
         }
 
+        let offers_ranges =
+            response.status() == StatusCode::PARTIAL_CONTENT || accepts_ranges(&response);
         let response_total = if response.status() == StatusCode::PARTIAL_CONTENT {
             let content_range = response
                 .headers()
@@ -209,6 +304,14 @@ where
             total
         } else {
             if offset > 0 {
+                if metadata.ranges {
+                    // It has resumed before, so don't throw the saved part
+                    // away over one full-file answer.
+                    last_error = Some(DownloadError::RangeIgnored);
+                    failures += 1;
+                    retry_delay(failures).await;
+                    continue;
+                }
                 truncate(&partial).await?;
                 offset = 0;
             }
@@ -219,21 +322,28 @@ where
             && let (Some(previous), Some(current)) = (metadata.total, response_total)
             && previous != current
         {
+            if keep_saved {
+                last_error = Some(DownloadError::DifferentFile);
+                failures += 1;
+                retry_delay(failures).await;
+                continue;
+            }
             truncate(&partial).await?;
             metadata = ResumeMetadata::default();
             write_metadata(&metadata_path, &metadata).await?;
             last_error = Some(DownloadError::InvalidRange(
                 "remote file size changed; partial reset".into(),
             ));
-            retry_delay(attempt).await;
+            failures += 1;
+            retry_delay(failures).await;
             continue;
         }
 
-        metadata.etag = header_string(&response, ETAG).or(metadata.etag);
-        metadata.last_modified = header_string(&response, LAST_MODIFIED).or(metadata.last_modified);
         metadata.total = response_total.or(metadata.total);
         metadata.segments = None;
+        metadata.ranges |= offers_ranges;
         write_metadata(&metadata_path, &metadata).await?;
+        partial_verified = true;
 
         let mut file = tokio::fs::OpenOptions::new()
             .create(true)
@@ -250,7 +360,7 @@ where
                 return Ok(DownloadOutcome::Paused { bytes: downloaded });
             }
 
-            match tokio::time::timeout(Duration::from_secs(30), response.chunk()).await {
+            match tokio::time::timeout(IDLE_TIMEOUT, response.chunk()).await {
                 Ok(Ok(Some(chunk))) => {
                     file.write_all(&chunk).await?;
                     downloaded += chunk.len() as u64;
@@ -304,18 +414,99 @@ where
                 }
                 Err(_) => {
                     file.flush().await?;
-                    last_error = Some(DownloadError::InvalidRange("read timeout".into()));
+                    last_error = Some(DownloadError::Stalled);
                     break;
                 }
             }
         }
 
-        retry_delay(attempt).await;
+        if downloaded.saturating_sub(offset) >= PROGRESS_RESET_BYTES {
+            failures = 0;
+        }
+        failures += 1;
+        retry_delay(failures).await;
     }
 
     Err(last_error.unwrap_or(DownloadError::InvalidRange(
         "download failed without a response".into(),
     )))
+}
+
+/// Fetches the last bytes already saved in `path` again and compares them, so a
+/// resume only ever appends to the same file, whatever its URL or headers say
+/// now. `base` is the position in the remote file where `path` begins.
+async fn tail_matches(
+    client: &Client,
+    url: &str,
+    path: &Path,
+    base: u64,
+    expected_total: Option<u64>,
+) -> Result<bool, DownloadError> {
+    let length = file_len(path).await;
+    if length == 0 {
+        return Ok(true);
+    }
+    let count = length.min(VERIFY_BYTES);
+    let mut local = vec![0; count as usize];
+    let mut file = tokio::fs::File::open(path).await?;
+    file.seek(SeekFrom::Start(length - count)).await?;
+    file.read_exact(&mut local).await?;
+
+    let start = base + length - count;
+    let end = base + length - 1;
+    let response = client
+        .get(url)
+        .header(RANGE, format!("bytes={start}-{end}"))
+        .send()
+        .await?;
+    match response.status() {
+        StatusCode::PARTIAL_CONTENT => {}
+        StatusCode::OK => return Err(DownloadError::RangeIgnored),
+        StatusCode::RANGE_NOT_SATISFIABLE => return Ok(false),
+        status => return Err(DownloadError::Http(status)),
+    }
+    let content_range = response
+        .headers()
+        .get(CONTENT_RANGE)
+        .and_then(|value| value.to_str().ok())
+        .ok_or_else(|| DownloadError::InvalidRange("Content-Range missing".into()))?;
+    let (received_start, received_total) = parse_content_range(content_range)?;
+    if received_start != start {
+        return Err(DownloadError::InvalidRange(format!(
+            "requested byte {start}, received {received_start}"
+        )));
+    }
+    if let (Some(expected), Some(received)) = (expected_total, received_total)
+        && expected != received
+    {
+        return Ok(false);
+    }
+    let remote = tokio::time::timeout(IDLE_TIMEOUT, response.bytes())
+        .await
+        .map_err(|_| DownloadError::Stalled)??;
+    Ok(remote.as_ref() == local.as_slice())
+}
+
+/// [`tail_matches`] for every segment that already has data.
+async fn segments_match(
+    client: &Client,
+    url: &str,
+    destination: &Path,
+    total: u64,
+    segments: usize,
+) -> Result<bool, DownloadError> {
+    if segments == 0 || segments > MAX_SEGMENTS {
+        return Ok(false);
+    }
+    for (index, (start, end)) in segment_ranges(total, segments).into_iter().enumerate() {
+        let path = segment_path(destination, index);
+        if file_len(&path).await > end - start + 1
+            || !tail_matches(client, url, &path, start, Some(total)).await?
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 async fn download_segmented<F>(
@@ -349,41 +540,46 @@ where
     }
 
     let downloaded = Arc::new(AtomicU64::new(initial));
-    let (progress_sender, mut progress_receiver) = tokio::sync::mpsc::channel::<(u64, usize)>(64);
-    let mut tasks = tokio::task::JoinSet::new();
-    let validator = metadata.etag.clone().or(metadata.last_modified.clone());
-
-    for (index, (start, end)) in ranges.iter().copied().enumerate() {
-        let client = client.clone();
-        let url = url.to_string();
-        let path = segment_path(destination, index);
-        let cancel = cancel.clone();
-        let progress_sender = progress_sender.clone();
-        let validator = validator.clone();
-        tasks.spawn(async move {
-            download_segment(
-                &client,
-                &url,
-                &path,
-                start,
-                end,
-                total,
-                validator,
-                cancel,
-                progress_sender,
-            )
-            .await
-        });
-    }
-    drop(progress_sender);
-
     let started = Instant::now();
     let mut last_report = Instant::now() - Duration::from_secs(1);
-    let mut finished = 0;
-    while finished < segments {
-        tokio::select! {
-            progress = progress_receiver.recv() => {
-                if let Some((bytes, attempt)) = progress {
+    let mut saved_before_round = initial;
+
+    // Each round runs only the unfinished segments. Another round follows as
+    // long as the last one moved the download forward.
+    loop {
+        let (progress_sender, mut progress_receiver) =
+            tokio::sync::mpsc::channel::<(u64, usize)>(64);
+        let mut tasks = tokio::task::JoinSet::new();
+
+        for (index, (start, end)) in ranges.iter().copied().enumerate() {
+            let path = segment_path(destination, index);
+            if file_len(&path).await > end - start {
+                continue;
+            }
+            let client = client.clone();
+            let url = url.to_string();
+            let cancel = cancel.clone();
+            let progress_sender = progress_sender.clone();
+            tasks.spawn(async move {
+                download_segment(
+                    &client,
+                    &url,
+                    &path,
+                    start,
+                    end,
+                    total,
+                    cancel,
+                    progress_sender,
+                )
+                .await
+            });
+        }
+        drop(progress_sender);
+
+        let mut failure = None;
+        loop {
+            tokio::select! {
+                Some((bytes, attempt)) = progress_receiver.recv() => {
                     let current = downloaded.fetch_add(bytes, Ordering::Relaxed) + bytes;
                     if last_report.elapsed() >= Duration::from_millis(200) {
                         let elapsed = started.elapsed().as_secs_f64();
@@ -401,36 +597,44 @@ where
                         last_report = Instant::now();
                     }
                 }
-            }
-            result = tasks.join_next() => {
-                match result {
-                    Some(Ok(Ok(()))) => finished += 1,
-                    Some(Ok(Err(DownloadError::Paused))) => {
-                        tasks.abort_all();
-                        return Ok(DownloadOutcome::Paused {
-                            bytes: downloaded.load(Ordering::Relaxed),
-                        });
+                result = tasks.join_next() => {
+                    match result {
+                        Some(Ok(Ok(()))) => {}
+                        Some(Ok(Err(DownloadError::Paused))) => {
+                            tasks.abort_all();
+                            return Ok(DownloadOutcome::Paused {
+                                bytes: downloaded.load(Ordering::Relaxed),
+                            });
+                        }
+                        // Let the other segments keep going.
+                        Some(Ok(Err(error))) => {
+                            failure.get_or_insert(error);
+                        }
+                        Some(Err(error)) => {
+                            failure.get_or_insert(DownloadError::InvalidRange(format!(
+                                "download worker stopped: {error}"
+                            )));
+                        }
+                        None => break,
                     }
-                    Some(Ok(Err(error))) => {
-                        tasks.abort_all();
-                        return Err(error);
-                    }
-                    Some(Err(error)) => {
-                        tasks.abort_all();
-                        return Err(DownloadError::InvalidRange(format!(
-                            "download worker stopped: {error}"
-                        )));
-                    }
-                    None => break,
                 }
             }
         }
-    }
 
-    if cancel.load(Ordering::Relaxed) {
-        return Ok(DownloadOutcome::Paused {
-            bytes: downloaded.load(Ordering::Relaxed),
-        });
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(DownloadOutcome::Paused {
+                bytes: downloaded.load(Ordering::Relaxed),
+            });
+        }
+        let Some(error) = failure else {
+            break;
+        };
+        let saved = segment_bytes(destination).await;
+        if saved < saved_before_round + PROGRESS_RESET_BYTES {
+            return Err(error);
+        }
+        saved_before_round = saved;
+        downloaded.store(saved, Ordering::Relaxed);
     }
 
     let assembly = sidecar_path(destination, "assembling");
@@ -475,14 +679,15 @@ async fn download_segment(
     start: u64,
     end: u64,
     total: u64,
-    validator: Option<String>,
     cancel: Arc<AtomicBool>,
     progress: tokio::sync::mpsc::Sender<(u64, usize)>,
 ) -> Result<(), DownloadError> {
     let expected = end - start + 1;
     let mut last_error = None;
+    let mut failures = 0;
 
-    for attempt in 1..=MAX_ATTEMPTS {
+    while failures < MAX_ATTEMPTS {
+        let attempt = failures + 1;
         if cancel.load(Ordering::Relaxed) {
             return Err(DownloadError::Paused);
         }
@@ -491,26 +696,26 @@ async fn download_segment(
             return Ok(());
         }
         let requested_start = start + existing;
-        let mut request = client
+        let request = client
             .get(url)
             .header(RANGE, format!("bytes={requested_start}-{end}"));
-        if let Some(validator) = &validator {
-            request = request.header(IF_RANGE, validator);
-        }
         let response = match request.send().await {
             Ok(response) => response,
             Err(error) => {
                 last_error = Some(DownloadError::Network(error));
-                retry_delay(attempt).await;
+                failures += 1;
+                retry_delay(failures).await;
                 continue;
             }
         };
         if response.status() != StatusCode::PARTIAL_CONTENT {
-            last_error = Some(DownloadError::InvalidRange(format!(
-                "worker expected HTTP 206, received {}",
-                response.status()
-            )));
-            retry_delay(attempt).await;
+            last_error = Some(if response.status() == StatusCode::OK {
+                DownloadError::RangeIgnored
+            } else {
+                DownloadError::Http(response.status())
+            });
+            failures += 1;
+            retry_delay(failures).await;
             continue;
         }
         let content_range = response
@@ -537,7 +742,7 @@ async fn download_segment(
                 file.flush().await?;
                 return Err(DownloadError::Paused);
             }
-            match tokio::time::timeout(Duration::from_secs(30), response.chunk()).await {
+            match tokio::time::timeout(IDLE_TIMEOUT, response.chunk()).await {
                 Ok(Ok(Some(chunk))) => {
                     let remaining = expected - written;
                     let bytes = chunk.len().min(remaining as usize);
@@ -565,12 +770,16 @@ async fn download_segment(
                 }
                 Err(_) => {
                     file.flush().await?;
-                    last_error = Some(DownloadError::InvalidRange("read timeout".into()));
+                    last_error = Some(DownloadError::Stalled);
                     break;
                 }
             }
         }
-        retry_delay(attempt).await;
+        if written.saturating_sub(existing) >= PROGRESS_RESET_BYTES {
+            failures = 0;
+        }
+        failures += 1;
+        retry_delay(failures).await;
     }
 
     Err(last_error.unwrap_or(DownloadError::Incomplete {
@@ -608,19 +817,108 @@ fn segment_path(destination: &Path, index: usize) -> PathBuf {
     sidecar_path(destination, &format!("part.{index}"))
 }
 
-fn metadata_matches(previous: &ResumeMetadata, current: &ResumeMetadata) -> bool {
-    if previous.total != current.total || previous.segments != current.segments {
-        return false;
-    }
+/// Bytes already saved for `destination`, over one or several connections,
+/// and the full size when it is known.
+pub fn saved_progress(destination: &Path) -> (u64, Option<u64>) {
+    let length = |path: PathBuf| std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    let saved = length(sidecar_path(destination, "part"))
+        + (0..MAX_SEGMENTS)
+            .map(|index| length(segment_path(destination, index)))
+            .sum::<u64>();
+    let total = std::fs::read(sidecar_path(destination, "part.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<ResumeMetadata>(&bytes).ok())
+        .and_then(|metadata| metadata.total);
+    (saved, total)
+}
 
-    if let (Some(a), Some(b)) = (&previous.etag, &current.etag) {
-        return a == b;
+/// Turns what was typed into the "save to" prompt into a folder path.
+pub fn parse_folder_input(input: &str) -> Result<PathBuf, &'static str> {
+    let cleaned = input.trim().trim_matches(['"', '\'']).trim();
+    if cleaned.is_empty() {
+        return Err("Enter a folder path");
     }
+    let from_home = cleaned
+        .strip_prefix("~/")
+        .or_else(|| cleaned.strip_prefix("~\\"));
+    let path = match (cleaned, from_home, dirs::home_dir()) {
+        ("~", _, Some(home)) => home,
+        (_, Some(rest), Some(home)) => home.join(rest),
+        _ => PathBuf::from(cleaned),
+    };
+    if !path.is_absolute() {
+        return Err("Enter a full path, not a relative one");
+    }
+    Ok(path)
+}
 
-    match (&previous.last_modified, &current.last_modified) {
-        (Some(a), Some(b)) => a == b,
-        _ => false,
+/// Creates the folder if needed and checks that files can be written there.
+pub fn ensure_writable_folder(folder: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(folder)?;
+    let probe = folder.join(format!(".mb_probe_{}", std::process::id()));
+    std::fs::write(&probe, b"ok")?;
+    let _ = std::fs::remove_file(probe);
+    Ok(())
+}
+
+fn folder_memory() -> BTreeMap<String, PathBuf> {
+    crate::config::data_dir()
+        .and_then(|dir| std::fs::read(dir.join(FOLDER_MEMORY_FILE)).ok())
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+/// The folder last chosen for `key`, so a title is offered the place where its
+/// partial file already is, even after a restart.
+pub fn remembered_folder(key: &str) -> Option<PathBuf> {
+    folder_memory().remove(key)
+}
+
+pub fn remember_folder(key: &str, folder: Option<&Path>) {
+    let Some(dir) = crate::config::data_dir() else {
+        return;
+    };
+    let mut folders = folder_memory();
+    match folder {
+        Some(folder) => {
+            folders.insert(key.to_string(), folder.to_path_buf());
+        }
+        None => {
+            if folders.remove(key).is_none() {
+                return;
+            }
+        }
     }
+    let saved = serde_json::to_vec(&folders)
+        .map_err(std::io::Error::other)
+        .and_then(|bytes| crate::cache::atomic_write_file(&dir.join(FOLDER_MEMORY_FILE), &bytes));
+    if let Err(error) = saved {
+        log::warn!("could not remember the download folder: {error}");
+    }
+}
+
+fn is_web_page(response: &reqwest::Response) -> bool {
+    response
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.to_ascii_lowercase().starts_with("text/html"))
+}
+
+fn accepts_ranges(response: &reqwest::Response) -> bool {
+    response
+        .headers()
+        .get(ACCEPT_RANGES)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.eq_ignore_ascii_case("bytes"))
+}
+
+async fn segment_bytes(destination: &Path) -> u64 {
+    let mut bytes = 0;
+    for index in 0..MAX_SEGMENTS {
+        bytes += file_len(&segment_path(destination, index)).await;
+    }
+    bytes
 }
 
 async fn remove_segment_files(destination: &Path) {
@@ -630,7 +928,7 @@ async fn remove_segment_files(destination: &Path) {
     let _ = tokio::fs::remove_file(sidecar_path(destination, "assembling")).await;
 }
 
-fn parse_content_range(value: &str) -> Result<(u64, Option<u64>), DownloadError> {
+pub(crate) fn parse_content_range(value: &str) -> Result<(u64, Option<u64>), DownloadError> {
     let value = value
         .strip_prefix("bytes ")
         .ok_or_else(|| DownloadError::InvalidRange(value.into()))?;
@@ -701,17 +999,6 @@ async fn write_metadata(path: &Path, metadata: &ResumeMetadata) -> Result<(), st
     tokio::fs::write(path, bytes).await
 }
 
-fn header_string(
-    response: &reqwest::Response,
-    name: reqwest::header::HeaderName,
-) -> Option<String> {
-    response
-        .headers()
-        .get(name)
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_string)
-}
-
 async fn retry_delay(attempt: usize) {
     if attempt < MAX_ATTEMPTS {
         tokio::time::sleep(Duration::from_secs(1 << (attempt - 1))).await;
@@ -748,6 +1035,39 @@ mod tests {
         assert_eq!(ranges[1], (250, 499));
         assert_eq!(ranges[2], (500, 749));
         assert_eq!(ranges[3], (750, 999));
+    }
+
+    #[test]
+    fn test_parse_folder_input_accepts_full_paths_and_strips_quotes() {
+        let full = std::env::temp_dir().join("My Videos");
+        let quoted = format!("  \"{}\"  ", full.display());
+        assert_eq!(parse_folder_input(&quoted), Ok(full));
+        assert_eq!(parse_folder_input("   "), Err("Enter a folder path"));
+        assert!(parse_folder_input("Movies/Here").is_err());
+    }
+
+    #[test]
+    fn test_parse_folder_input_expands_home() {
+        let Some(home) = dirs::home_dir() else {
+            return;
+        };
+        assert_eq!(parse_folder_input("~"), Ok(home.clone()));
+        assert_eq!(parse_folder_input("~/Videos"), Ok(home.join("Videos")));
+    }
+
+    #[test]
+    fn test_saved_progress_counts_single_and_segment_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let destination = dir.path().join("Movie.mp4");
+        assert_eq!(saved_progress(&destination), (0, None));
+        std::fs::write(sidecar_path(&destination, "part.0"), [0u8; 10]).unwrap();
+        std::fs::write(sidecar_path(&destination, "part.1"), [0u8; 5]).unwrap();
+        std::fs::write(
+            sidecar_path(&destination, "part.json"),
+            br#"{"etag":"old","total":100,"segments":2}"#,
+        )
+        .unwrap();
+        assert_eq!(saved_progress(&destination), (15, Some(100)));
     }
 
     #[test]

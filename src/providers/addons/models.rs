@@ -1,6 +1,22 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+/// (display label, manifest URL) pairs for well-known, publicly hosted
+/// Stremio addons a user can install with one keypress instead of typing a
+/// manifest URL by hand. Deliberately limited to catalog/metadata and
+/// subtitle addons — no stream/source addons — and to ones verified live
+/// and requiring no login or paid tier. Verified live 2026-08-23.
+pub const CURATED_ADDONS: &[(&str, &str)] = &[
+    (
+        "OpenSubtitles v3 (subtitles)",
+        "https://opensubtitles-v3.strem.io/manifest.json",
+    ),
+    (
+        "The Movie Database Addon (catalogs)",
+        "https://94c8cb9f702d-tmdb-addon.baby-beamup.club/manifest.json",
+    ),
+];
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum AddonResource {

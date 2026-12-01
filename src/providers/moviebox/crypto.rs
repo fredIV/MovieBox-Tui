@@ -228,7 +228,12 @@ pub(crate) fn generate_client_info_and_ua() -> (String, String) {
         ("M2012K11AG", "Redmi"),
         ("M2007J20CG", "Redmi"),
     ];
-    let version_codes = [50020042, 50020043, 50020044, 50020045, 50020046];
+    // These need to stay roughly in step with the real app's current
+    // version. The backend replaces the resolved stream with an "update
+    // required" notice video for clients reporting a version it considers
+    // too old, and the age of these numbers eventually catches up (last
+    // bumped 2026-09, was 3.0.03.0529.03 / 50020042-46 before).
+    let version_codes = [50020117, 50020118, 50020119, 50020120, 50020121];
     let network_types = ["NETWORK_WIFI", "NETWORK_MOBILE"];
     let timezones = [
         "Asia/Kolkata",
@@ -252,7 +257,7 @@ pub(crate) fn generate_client_info_and_ua() -> (String, String) {
     );
 
     let client_info = format!(
-        r#"{{"package_name":"com.community.oneroom","version_name":"3.0.03.0529.03","version_code":{},"os":"android","os_version":"{}","install_ch":"ps","device_id":"{}","install_store":"ps","gaid":"{}","brand":"{}","model":"{}","system_language":"en","net":"{}","region":"US","timezone":"{}","sp_code":"40401","X-Play-Mode":"2"}}"#,
+        r#"{{"package_name":"com.community.oneroom","version_name":"4.0.01.0813.03","version_code":{},"os":"android","os_version":"{}","install_ch":"ps","device_id":"{}","install_store":"ps","gaid":"{}","brand":"{}","model":"{}","system_language":"en","net":"{}","region":"US","timezone":"{}","sp_code":"40401","X-Play-Mode":"2"}}"#,
         version_code, android.0, device_id, gaid, device.1, device.0, network, timezone
     );
 
@@ -278,14 +283,33 @@ fn random_uuid() -> String {
     )
 }
 
+/// Which IP range the spoofed client IP is drawn from. Defaults to a US
+/// range; `MOVIEBOX_IP_REGION=in` switches to an India range. The backend
+/// currently serves the same India-curated homepage whichever range is used,
+/// so unwanted titles are also filtered out afterwards (see
+/// `adapt::drop_indian_content`); this keeps the request itself US-like.
+fn spoofed_ip_prefixes() -> &'static [&'static str] {
+    match std::env::var("MOVIEBOX_IP_REGION")
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "in" | "india" => &[
+            "103.241", "49.36", "117.195", "106.198", "122.162", "157.32", "182.70", "103.58",
+            "27.60", "59.90",
+        ],
+        _ => &[
+            "73.162", "76.102", "99.203", "108.44", "24.55", "71.198", "68.100", "98.207",
+            "173.66", "50.128",
+        ],
+    }
+}
+
 pub(crate) fn random_spoofed_ip() -> String {
     use rand::RngExt;
     let mut rng = rand::rng();
 
-    let prefixes: &[&str] = &[
-        "103.241", "49.36", "117.195", "106.198", "122.162", "157.32", "182.70", "103.58", "27.60",
-        "59.90",
-    ];
+    let prefixes = spoofed_ip_prefixes();
     let prefix = prefixes[rng.random_range(0..prefixes.len())];
     let c: u8 = rng.random_range(1..254);
     let d: u8 = rng.random_range(1..254);
@@ -295,6 +319,43 @@ pub(crate) fn random_spoofed_ip() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_ip_region_defaults_to_us_pool_and_india_is_opt_in() {
+        // In one test, not two: MOVIEBOX_IP_REGION is process-global state,
+        // and cargo test runs unit tests on multiple threads, so a separate
+        // "unset" test could race against this one setting/clearing it.
+        let us_prefixes = [
+            "73.162", "76.102", "99.203", "108.44", "24.55", "71.198", "68.100", "98.207",
+            "173.66", "50.128",
+        ];
+        let india_prefixes = [
+            "103.241", "49.36", "117.195", "106.198", "122.162", "157.32", "182.70", "103.58",
+            "27.60", "59.90",
+        ];
+
+        // SAFETY: no other test reads or writes MOVIEBOX_IP_REGION.
+        unsafe {
+            std::env::remove_var("MOVIEBOX_IP_REGION");
+        }
+        let default_ip = random_spoofed_ip();
+        assert!(us_prefixes.iter().any(|p| default_ip.starts_with(p)));
+
+        unsafe {
+            std::env::set_var("MOVIEBOX_IP_REGION", "us");
+        }
+        let us_ip = random_spoofed_ip();
+        assert!(us_prefixes.iter().any(|p| us_ip.starts_with(p)));
+
+        unsafe {
+            std::env::set_var("MOVIEBOX_IP_REGION", "in");
+        }
+        let india_ip = random_spoofed_ip();
+        unsafe {
+            std::env::remove_var("MOVIEBOX_IP_REGION");
+        }
+        assert!(india_prefixes.iter().any(|p| india_ip.starts_with(p)));
+    }
 
     #[test]
     fn test_sorted_query_string() {

@@ -135,9 +135,21 @@ impl App {
                 Some(true)
             }
             crate::tui::commands::ParsedCommand::Github => {
-                let _ = open::that("https://github.com/mesamirh/MovieBox-Tui");
+                let _ = open::that("https://github.com/fredIV/MovieBox-Tui");
                 self.state.search_query.clear();
                 self.state.input_mode = InputMode::Normal;
+                Some(true)
+            }
+            crate::tui::commands::ParsedCommand::Export(raw_arg) => {
+                self.handle_export(raw_arg);
+                Some(true)
+            }
+            crate::tui::commands::ParsedCommand::ExportHistory(raw_arg) => {
+                self.handle_export_history(raw_arg);
+                Some(true)
+            }
+            crate::tui::commands::ParsedCommand::Import(raw_arg) => {
+                self.handle_import(raw_arg);
                 Some(true)
             }
             crate::tui::commands::ParsedCommand::Update => {
@@ -164,6 +176,54 @@ impl App {
                     NotificationKind::Info,
                     "Auto Update Check",
                     if self.state.auto_update {
+                        "Enabled"
+                    } else {
+                        "Disabled"
+                    },
+                );
+                Some(true)
+            }
+            crate::tui::commands::ParsedCommand::ToggleAutoplay => {
+                self.state.autoplay_next_episode = !self.state.autoplay_next_episode;
+                self.persist_config();
+                self.state.search_query.clear();
+                self.state.input_mode = InputMode::Normal;
+                self.state.notify(
+                    NotificationKind::Info,
+                    "Autoplay Next Episode",
+                    if self.state.autoplay_next_episode {
+                        "Enabled"
+                    } else {
+                        "Disabled"
+                    },
+                );
+                Some(true)
+            }
+            crate::tui::commands::ParsedCommand::ToggleSourceRetry => {
+                self.state.auto_retry_failed_source = !self.state.auto_retry_failed_source;
+                self.persist_config();
+                self.state.search_query.clear();
+                self.state.input_mode = InputMode::Normal;
+                self.state.notify(
+                    NotificationKind::Info,
+                    "Auto-Retry Failed Source",
+                    if self.state.auto_retry_failed_source {
+                        "Enabled"
+                    } else {
+                        "Disabled"
+                    },
+                );
+                Some(true)
+            }
+            crate::tui::commands::ParsedCommand::ToggleUnifiedSearch => {
+                self.state.unified_search_enabled = !self.state.unified_search_enabled;
+                self.persist_config();
+                self.state.search_query.clear();
+                self.state.input_mode = InputMode::Normal;
+                self.state.notify(
+                    NotificationKind::Info,
+                    "Search All Providers",
+                    if self.state.unified_search_enabled {
                         "Enabled"
                     } else {
                         "Disabled"
@@ -199,6 +259,67 @@ impl App {
                         NotificationKind::Info,
                         "TV Mode",
                         format!("Command /history is available in Streaming Mode ({ctrl_s}) or Addon Mode ({ctrl_a})."),
+                    );
+                    Some(true)
+                } else {
+                    None
+                }
+            }
+            crate::tui::commands::ParsedCommand::Stats => {
+                self.state.search_query.clear();
+                self.state.input_mode = InputMode::Normal;
+                if current_mode == crate::tui::state::AppMode::Tv {
+                    self.state.notify(
+                        NotificationKind::Info,
+                        "TV Mode",
+                        format!("Command /stats is available in Streaming Mode ({ctrl_s}) or Addon Mode ({ctrl_a})."),
+                    );
+                } else {
+                    self.state.show_help = false;
+                    self.state.show_stats = true;
+                }
+                Some(true)
+            }
+            crate::tui::commands::ParsedCommand::Logs => {
+                self.state.search_query.clear();
+                self.state.input_mode = InputMode::Normal;
+                self.state.show_help = false;
+                self.state.show_stats = false;
+                self.state.show_settings = false;
+                self.state.show_logs = true;
+                Some(true)
+            }
+            crate::tui::commands::ParsedCommand::Settings => {
+                self.state.search_query.clear();
+                self.state.input_mode = InputMode::Normal;
+                self.state.show_help = false;
+                self.state.show_stats = false;
+                self.state.show_logs = false;
+                self.state.show_settings = true;
+                Some(true)
+            }
+            crate::tui::commands::ParsedCommand::Favorites => {
+                if current_mode == crate::tui::state::AppMode::Tv {
+                    self.state.search_query.clear();
+                    self.state.input_mode = InputMode::Normal;
+                    self.state.notify(
+                        NotificationKind::Info,
+                        "TV Mode",
+                        format!("Command /favorites is available in Streaming Mode ({ctrl_s}) or Addon Mode ({ctrl_a})."),
+                    );
+                    Some(true)
+                } else {
+                    None
+                }
+            }
+            crate::tui::commands::ParsedCommand::Watchlist => {
+                if current_mode == crate::tui::state::AppMode::Tv {
+                    self.state.search_query.clear();
+                    self.state.input_mode = InputMode::Normal;
+                    self.state.notify(
+                        NotificationKind::Info,
+                        "TV Mode",
+                        format!("Command /watchlist is available in Streaming Mode ({ctrl_s}) or Addon Mode ({ctrl_a})."),
                     );
                     Some(true)
                 } else {
@@ -787,6 +908,8 @@ impl App {
             })
             .await
             {
+                let mut cached = cached;
+                crate::providers::moviebox::adapt::drop_indian_content(&mut cached);
                 sender
                     .send(Action::HomepageSuccess {
                         request_id,
@@ -1132,5 +1255,45 @@ impl App {
                 });
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_compare_browse_values_ascending_for_rank_style_metrics() {
+        // Most Watched sorts ascending: a lower IMDb popularity rank (more
+        // popular) must come before a higher one.
+        let more_popular = Some(168.0);
+        let less_popular = Some(5022.0);
+        assert_eq!(
+            compare_browse_values(more_popular, less_popular, false),
+            std::cmp::Ordering::Less
+        );
+    }
+
+    #[test]
+    fn test_compare_browse_values_descending_for_rating_style_metrics() {
+        // Top Rated sorts descending: a higher star rating must come first.
+        let higher_rating = Some(9.0);
+        let lower_rating = Some(5.0);
+        assert_eq!(
+            compare_browse_values(higher_rating, lower_rating, true),
+            std::cmp::Ordering::Less
+        );
+    }
+
+    #[test]
+    fn test_compare_browse_values_known_beats_unknown_either_direction() {
+        assert_eq!(
+            compare_browse_values(Some(1.0), None, false),
+            std::cmp::Ordering::Less
+        );
+        assert_eq!(
+            compare_browse_values(None, Some(1.0), true),
+            std::cmp::Ordering::Greater
+        );
     }
 }

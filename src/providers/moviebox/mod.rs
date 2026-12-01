@@ -5,24 +5,9 @@ pub mod title;
 
 pub use title::clean_moviebox_title;
 
-use crate::providers::models::ProviderKind;
-use crate::providers::{Provider, ProviderCapabilities};
+use crate::providers::Provider;
 
 impl Provider for client::MovieBoxClient {
-    fn id(&self) -> ProviderKind {
-        ProviderKind::MovieBox
-    }
-
-    fn capabilities(&self) -> ProviderCapabilities {
-        ProviderCapabilities {
-            supports_search: true,
-            supports_pagination: true,
-            supports_series: true,
-            supports_subtitles: true,
-            supports_homepage: true,
-        }
-    }
-
     async fn search(&self, query: &str, page: usize) -> Result<serde_json::Value, String> {
         self.search(query, page)
             .await
@@ -38,6 +23,11 @@ impl Provider for client::MovieBoxClient {
 
 use client::{MovieBoxClient, ScraperError};
 use serde_json::{Value, json};
+
+/// Shown instead of a generic "no streams" error when the only thing
+/// MovieBox offered for a title was its placeholder clip.
+pub const PLACEHOLDER_ONLY_MESSAGE: &str =
+    "MovieBox is serving a placeholder clip instead of this title";
 
 impl MovieBoxClient {
     pub async fn search(&self, query: &str, page: usize) -> Result<Value, ScraperError> {
@@ -123,6 +113,26 @@ impl MovieBoxClient {
             )
         };
         self.get(&path).await
+    }
+
+    /// The real signed CDN files for a title, read from its subject details.
+    /// The resource listing currently returns only a placeholder clip, so
+    /// this is where playable files actually come from; see
+    /// `adapt::detector_items_from_details`.
+    pub async fn fetch_detector_items(
+        &self,
+        subject_id: &str,
+        season: usize,
+        episode: usize,
+    ) -> Result<Vec<Value>, ScraperError> {
+        let path = format!(
+            "/wefeed-mobile-bff/subject-api/get?subjectId={}",
+            subject_id
+        );
+        let details = self.get(&path).await?;
+        Ok(adapt::detector_items_from_details(
+            &details, season, episode,
+        ))
     }
 
     pub async fn fetch_resource_page(

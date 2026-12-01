@@ -1,10 +1,11 @@
 use moviebox_tui::providers::addons::adapter::{
-    meta_detail_to_moviebox_json, metas_to_moviebox_search_json, parse_audio_tracks, parse_codec,
-    parse_quality, parse_season_episode, parse_size_bytes_from_text, stream_item_to_release,
+    meta_detail_to_moviebox_json, metas_to_moviebox_search_json, parse_season_episode,
+    parse_size_bytes_from_text, stream_item_to_release,
 };
 use moviebox_tui::providers::addons::models::{
     AddonManifest, InstalledAddon, MetaDetail, MetaItem, MetaVideo, StreamBehaviorHints, StreamItem,
 };
+use moviebox_tui::providers::release_meta::{detect_codec, detect_language, detect_quality};
 use std::collections::HashMap;
 
 #[test]
@@ -345,7 +346,7 @@ fn test_addon_stream_parsing_and_release_mapping() {
     let release = stream_item_to_release("HdHub", &stream, 1, 1).expect("valid release");
     assert_eq!(release.quality.as_deref(), Some("1080p"));
     assert_eq!(release.codec.as_deref(), Some("HEVC/x265"));
-    assert_eq!(release.language.as_deref(), Some("Hindi + English"));
+    assert_eq!(release.language.as_deref(), Some("Hindi, English"));
     assert_eq!(release.size_bytes, Some(1_234_567_890));
     assert_eq!(release.season, Some(1));
     assert_eq!(release.episode, Some(1));
@@ -367,19 +368,19 @@ fn test_addon_stream_parsing_and_release_mapping() {
 #[test]
 fn test_addon_token_and_audio_parsers() {
     assert_eq!(
-        parse_quality("Movie.2024.2160p.UHD.HDR"),
+        detect_quality("Movie.2024.2160p.UHD.HDR"),
         Some("2160p".to_string())
     );
-    assert_eq!(parse_quality("Movie.1080p.FHD"), Some("1080p".to_string()));
-    assert_eq!(parse_quality("Movie.720p.HD"), Some("720p".to_string()));
-    assert_eq!(parse_quality("Movie.480p.SD"), Some("480p".to_string()));
+    assert_eq!(detect_quality("Movie.1080p.FHD"), Some("1080p".to_string()));
+    assert_eq!(detect_quality("Movie.720p.HD"), Some("720p".to_string()));
+    assert_eq!(detect_quality("Movie.480p.SD"), Some("480p".to_string()));
 
     assert_eq!(
-        parse_codec("x265 HEVC 10bit"),
+        detect_codec("x265 HEVC 10bit"),
         Some("HEVC/x265".to_string())
     );
-    assert_eq!(parse_codec("H.264 AVC"), Some("AVC/x264".to_string()));
-    assert_eq!(parse_codec("Movie AV1 HDR"), Some("AV1".to_string()));
+    assert_eq!(detect_codec("H.264 AVC"), Some("AVC/x264".to_string()));
+    assert_eq!(detect_codec("Movie AV1 HDR"), Some("AV1".to_string()));
 
     assert_eq!(
         parse_size_bytes_from_text("Size: 1.15 GB"),
@@ -391,12 +392,12 @@ fn test_addon_token_and_audio_parsers() {
     );
 
     assert_eq!(
-        parse_audio_tracks("Hindi + English Dual Audio"),
-        Some("Hindi + English + Dual Audio".to_string())
+        detect_language("Hindi + English Dual Audio"),
+        Some("Hindi, English".to_string())
     );
     assert_eq!(
-        parse_audio_tracks("Japanese Audio [Eng Sub]"),
-        Some("English + Japanese".to_string())
+        detect_language("Japanese Audio [Eng Sub]"),
+        Some("Japanese, English".to_string())
     );
 }
 

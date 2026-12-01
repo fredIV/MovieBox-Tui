@@ -72,6 +72,7 @@ async fn main() -> std::io::Result<()> {
         println!("    MOVIEBOX_IINA_PATH      Custom iina-cli binary path");
         println!("    MOVIEBOX_FOURKHDHUB_URL Custom 4KHDHub base URL");
         println!("    MOVIEBOX_NO_IMAGE       Disable poster image queries (1/true)");
+        println!("    MOVIEBOX_NO_STREAM_BUFFER  Give players the stream URL directly (1/true)");
         return Ok(());
     }
     if args
@@ -95,7 +96,7 @@ async fn main() -> std::io::Result<()> {
         ratatui::backend::CrosstermBackend::new(std::io::BufWriter::with_capacity(65536, stdout));
     let mut terminal = ratatui::Terminal::new(backend)?;
     crossterm::terminal::enable_raw_mode()?;
-    let _guard = TerminalGuard;
+    let guard = TerminalGuard;
     crossterm::execute!(
         std::io::stdout(),
         crossterm::terminal::EnterAlternateScreen,
@@ -110,5 +111,21 @@ async fn main() -> std::io::Result<()> {
     if let Err(err) = app.run(&mut terminal).await {
         log::error!("application error: {err}");
     }
+    drop(guard);
+    finish_relayed_playback().await;
     Ok(())
+}
+
+/// A player left running after quitting is still being fed by this process, so
+/// stay alive until it closes.
+async fn finish_relayed_playback() {
+    if moviebox_tui::relay::active_count() == 0 {
+        return;
+    }
+    println!("Your player is still streaming through MovieBox-Tui.");
+    println!("Leave this window open until you finish watching, or press Ctrl+C to stop.");
+    tokio::select! {
+        _ = moviebox_tui::relay::wait_until_idle() => {}
+        _ = tokio::signal::ctrl_c() => {}
+    }
 }

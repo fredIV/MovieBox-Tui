@@ -24,6 +24,7 @@ macOS `~/Library/Application Support/moviebox-tui`, Linux `~/.config/moviebox-tu
 - `addons_config.json` — list of installed HTTP addons in the config directory (see [addons-mode.md](addons-mode.md)).
 - `tv_config.json` — list of M3U playlist sources in the config directory (see [tv-mode.md](tv-mode.md)).
 - `history.json` — watch history in the system data directory (`dirs::data_dir()/moviebox-tui/`).
+- `favorites.json` — starred titles in the system data directory. Independent of `history.json`; clearing watch history or running `/clear-cache` never touches it.
 - `playback/` — temporary playback states in the system data directory for resilient progress tracking.
 - `scripts/` — bundled player scripts (`moviebox_tracker.lua`) in the system data directory.
 - `iptv_cache/` — legacy TV image cache directory that `ClearCache` still removes.
@@ -40,6 +41,8 @@ macOS `~/Library/Application Support/moviebox-tui`, Linux `~/.config/moviebox-tu
 | `MOVIEBOX_FOURKHDHUB_URL` | Override the 4KHDHub base URL.                                                    |
 | `MOVIEBOX_THEME`          | Force a theme (e.g. `Dracula`, `Gruvbox`, `Nord`, `Mocha`, `RosePine`, etc.).    |
 | `MOVIEBOX_NO_IMAGE`       | Disable poster image queries (set to `1` or `true`).                              |
+| `MOVIEBOX_NO_STREAM_BUFFER` | Set to `1` to give players the stream URL directly instead of loading the whole file through the local relay. |
+| `MOVIEBOX_IP_REGION`      | Which IP range MovieBox requests spoof. Defaults to a US range; `in` selects an India range. MovieBox currently serves the same India-curated homepage either way, so India-made and Indian-language-dubbed titles are filtered out of it on our side. |
 
 ## CLI
 

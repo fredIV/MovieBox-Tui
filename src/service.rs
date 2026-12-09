@@ -29,13 +29,22 @@ impl Default for MovieBoxService {
 
 impl MovieBoxService {
     pub fn new() -> Self {
+        Self::with_client(MovieBoxClient::new())
+    }
+
+    /// For the web server: reuses the session the terminal app saved.
+    pub fn new_resuming_session() -> Self {
+        Self::with_client(MovieBoxClient::resume_or_new())
+    }
+
+    fn with_client(client: MovieBoxClient) -> Self {
         let http_client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(15))
             .build()
             .unwrap_or_default();
 
         Self {
-            client: MovieBoxClient::new(),
+            client,
             fourk_client: FourKHdHubClient::new().ok(),
             circleftp_client: CircleFtpClient::new(),
             dhakaflix_client: DhakaFlixClient::new(),

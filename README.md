@@ -152,6 +152,7 @@ All in-depth guides and technical details are available in the [`docs/`](docs/) 
 - [Controls & Shortcuts](docs/controls.md) — Complete keyboard shortcuts, mouse actions, and slash commands
 - [Architecture & Data Flow](docs/architecture.md) — How the app works under the hood
 - [Media Players](docs/players.md) — Supported players, custom paths, and launch options
+- [Web app](docs/web.md) — Run in a browser (iPad, phone) with `moviebox-web`
 - [Downloads & Organization](docs/downloads.md) — Folder layout, batch downloading, and subtitles
 - [Live TV & Playlists](docs/tv-mode.md) — How to add and manage custom M3U playlists
 - [Addon Mode & HTTP Addons](docs/addons-mode.md) — How to install and manage community HTTP addon manifests

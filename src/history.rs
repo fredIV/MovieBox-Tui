@@ -530,6 +530,24 @@ impl HistoryManager {
         false
     }
 
+    /// Every `(season, episode)` of a title marked watched, in order. A movie is `(0, 1)`.
+    pub fn watched_episodes(&self, provider: &str, subject_id: &str) -> Vec<(usize, usize)> {
+        let canon = crate::providers::models::ProviderKind::parse(provider)
+            .map(|p| p.cache_key())
+            .unwrap_or(provider);
+        let prefix = format!("{canon}::{subject_id}::");
+        let mut out: Vec<(usize, usize)> = self
+            .watched
+            .iter()
+            .filter_map(|key| {
+                let (season, episode) = key.strip_prefix(&prefix)?.split_once("::")?;
+                Some((season.parse().ok()?, episode.parse().ok()?))
+            })
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
     pub fn reconcile_pending_playback_states(&mut self) {
         if let Some(dir) = Self::playback_state_dir() {
             if self.reconcile_from_dir(&dir) {
@@ -669,6 +687,23 @@ mod tests {
             progress_seconds: 1800,
             completed: false,
         }
+    }
+
+    #[test]
+    fn watched_episodes_lists_one_titles_marks_in_order() {
+        let mut h = HistoryManager::default();
+        h.mark_watched(dummy_item("moviebox", "mb_1", "Show", 2, "2020", 2, 1));
+        h.mark_watched(dummy_item("moviebox", "mb_1", "Show", 2, "2020", 1, 3));
+        h.mark_watched(dummy_item("moviebox", "mb_1", "Show", 2, "2020", 1, 1));
+        h.mark_watched(dummy_item("moviebox", "mb_2", "Other", 2, "2021", 1, 1));
+        assert_eq!(
+            h.watched_episodes("moviebox", "mb_1"),
+            vec![(1, 1), (1, 3), (2, 1)]
+        );
+        assert_eq!(h.watched_episodes("MovieBox", "mb_2"), vec![(1, 1)]);
+        assert!(h.watched_episodes("moviebox", "mb_3").is_empty());
+        // Another provider's identical id is a different title.
+        assert!(h.watched_episodes("fourkhdhub", "mb_1").is_empty());
     }
 
     #[test]

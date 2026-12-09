@@ -29,6 +29,18 @@ pub enum ScraperError {
     MissingToken,
 }
 
+/// What one MovieBox host answered to a single test request.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct HostProbe {
+    pub host: String,
+    pub status: Option<u16>,
+    pub error: Option<String>,
+    /// First part of the response body, to tell a block page from an API error.
+    pub body: String,
+    pub server: Option<String>,
+    pub retry_after: Option<String>,
+}
+
 #[derive(Clone)]
 pub struct MovieBoxClient {
     client: reqwest::Client,
@@ -37,6 +49,15 @@ pub struct MovieBoxClient {
     user_agent: String,
     client_info: String,
     spoofed_ip: String,
+    /// The session was loaded from disk rather than obtained this run.
+    resumed: Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// How long a saved session is reused before starting fresh.
+const SESSION_MAX_AGE_SECS: u64 = 3 * 24 * 60 * 60;
+
+fn session_path() -> std::path::PathBuf {
+    crate::config::cache_dir().join("moviebox_session.json")
 }
 
 impl Default for MovieBoxClient {
@@ -47,6 +68,70 @@ impl Default for MovieBoxClient {
 
 impl MovieBoxClient {
     pub fn new() -> Self {
+        Self::build(None)
+    }
+
+    /// Like [`new`](Self::new), but reuses the identity and session the terminal
+    /// app (or an earlier run) saved, so a second process doesn't register as a
+    /// brand-new device. Falls back to a fresh identity when nothing usable is saved.
+    pub fn resume_or_new() -> Self {
+        Self::build(Self::load_saved_session())
+    }
+
+    fn load_saved_session() -> Option<(String, String, String, String)> {
+        let text = std::fs::read_to_string(session_path()).ok()?;
+        let v: Value = serde_json::from_str(&text).ok()?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        if now.saturating_sub(v.get("saved_at")?.as_u64()?) > SESSION_MAX_AGE_SECS {
+            return None;
+        }
+        let field = |k: &str| {
+            v.get(k)
+                .and_then(|x| x.as_str())
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        };
+        Some((
+            field("user_agent")?,
+            field("client_info")?,
+            field("spoofed_ip")?,
+            field("token")?,
+        ))
+    }
+
+    fn save_session(&self) {
+        let token = self
+            .runtime_token
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let Some(token) = token else { return };
+        let saved_at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let body = serde_json::json!({
+            "user_agent": self.user_agent, "client_info": self.client_info,
+            "spoofed_ip": self.spoofed_ip, "token": token, "saved_at": saved_at,
+        });
+        if let Ok(bytes) = serde_json::to_vec(&body) {
+            let _ = crate::cache::atomic_write_file(&session_path(), &bytes);
+        }
+    }
+
+    /// Stores a session token and saves it for other processes to reuse.
+    pub fn set_session_token(&self, token: &str) {
+        *self
+            .runtime_token
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = Some(token.to_string());
+        self.save_session();
+    }
+
+    fn build(saved: Option<(String, String, String, String)>) -> Self {
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(12))
             .connect_timeout(std::time::Duration::from_secs(3))
@@ -56,13 +141,24 @@ impl MovieBoxClient {
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
 
-        let (user_agent, client_info) =
-            crate::providers::moviebox::crypto::generate_client_info_and_ua();
-        let spoofed_ip = crate::providers::moviebox::crypto::random_spoofed_ip();
+        let resumed = saved.is_some();
+        let (user_agent, client_info, spoofed_ip, token) = match saved {
+            Some((ua, info, ip, token)) => (ua, info, ip, Some(token)),
+            None => {
+                let (ua, info) = crate::providers::moviebox::crypto::generate_client_info_and_ua();
+                (
+                    ua,
+                    info,
+                    crate::providers::moviebox::crypto::random_spoofed_ip(),
+                    None,
+                )
+            }
+        };
 
         Self {
             client,
-            runtime_token: Arc::new(RwLock::new(None)),
+            resumed: Arc::new(std::sync::atomic::AtomicBool::new(resumed)),
+            runtime_token: Arc::new(RwLock::new(token)),
             active_base_idx: Arc::new(AtomicUsize::new(0)),
             user_agent,
             client_info,
@@ -72,6 +168,67 @@ impl MovieBoxClient {
 
     pub fn http_client(&self) -> &reqwest::Client {
         &self.client
+    }
+
+    /// The identity this client presents, for diagnostics.
+    pub fn identity_summary(&self) -> (String, bool) {
+        let has_token = self
+            .runtime_token
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some();
+        (self.user_agent.clone(), has_token)
+    }
+
+    /// Sends one ordinary request to every host and reports what each said.
+    /// For diagnosing failures; the result isn't used for anything else.
+    pub async fn probe_hosts(&self) -> Vec<HostProbe> {
+        let path = "/wefeed-mobile-bff/tab-operating?page=1&tabId=0&version=";
+        let mut out = Vec::new();
+        for base in HOST_POOL {
+            let url = format!("{base}{path}");
+            let token = self
+                .runtime_token
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            let headers = build_signed_headers(
+                "GET",
+                &url,
+                None,
+                token.as_deref(),
+                &self.user_agent,
+                &self.client_info,
+                &self.spoofed_ip,
+            );
+            let mut probe = HostProbe {
+                host: base.to_string(),
+                status: None,
+                error: None,
+                body: String::new(),
+                server: None,
+                retry_after: None,
+            };
+            match self.client.get(&url).headers(headers).send().await {
+                Ok(resp) => {
+                    self.absorb_x_user(resp.headers()).await;
+                    probe.status = Some(resp.status().as_u16());
+                    let header = |n: &str| {
+                        resp.headers()
+                            .get(n)
+                            .and_then(|v| v.to_str().ok())
+                            .map(str::to_string)
+                    };
+                    probe.server = header("server");
+                    probe.retry_after = header("retry-after");
+                    let text = resp.text().await.unwrap_or_default();
+                    probe.body = text.chars().take(300).collect();
+                }
+                Err(error) => probe.error = Some(error.to_string()),
+            }
+            out.push(probe);
+        }
+        out
     }
 
     pub async fn init(&self) -> Result<(), ScraperError> {
@@ -103,11 +260,7 @@ impl MovieBoxClient {
             return;
         };
         if !token.is_empty() {
-            let mut write_token = self
-                .runtime_token
-                .write()
-                .unwrap_or_else(|e| e.into_inner());
-            *write_token = Some(token.to_string());
+            self.set_session_token(token);
         }
     }
 
@@ -134,7 +287,16 @@ impl MovieBoxClient {
                     .unwrap_or_else(|e| e.into_inner())
                     .is_some();
                 if has_token {
-                    return Err(ScraperError::HostsExhausted);
+                    // A session loaded from disk may have expired: drop it once and
+                    // start fresh. A session from this run failing is a real failure.
+                    if !self.resumed.swap(false, Ordering::Relaxed) {
+                        return Err(ScraperError::HostsExhausted);
+                    }
+                    *self
+                        .runtime_token
+                        .write()
+                        .unwrap_or_else(|e| e.into_inner()) = None;
+                    let _ = std::fs::remove_file(session_path());
                 }
                 let _ = self.init().await;
                 self.request_hosts(method, path_and_query, body).await

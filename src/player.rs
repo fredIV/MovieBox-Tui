@@ -8,6 +8,15 @@ pub enum PlayerKind {
     Iina,
     Vlc,
     AndroidIntent,
+    /// No local video player at all, e.g. SSH'd in from a phone with no
+    /// native execution possible (iOS has no Termux equivalent). Copies the
+    /// resolved stream URL to the clipboard instead of spawning anything, so
+    /// it can be pasted into a native video app (Infuse, VLC, nPlayer, ...).
+    /// Over SSH that's a best-effort OSC 52 write, interpreted by the
+    /// terminal emulator on the device actually holding the session; run
+    /// locally it's a real, confirmed clipboard write, see
+    /// `player::copy_to_clipboard`.
+    CopyUrl,
 }
 
 impl PlayerKind {
@@ -17,6 +26,7 @@ impl PlayerKind {
             PlayerKind::Iina => "IINA",
             PlayerKind::Vlc => "VLC",
             PlayerKind::AndroidIntent => "Android Player",
+            PlayerKind::CopyUrl => "Copy Stream URL",
         }
     }
 
@@ -26,6 +36,7 @@ impl PlayerKind {
             PlayerKind::Iina => "iina",
             PlayerKind::Vlc => "vlc",
             PlayerKind::AndroidIntent => "android",
+            PlayerKind::CopyUrl => "copy-url",
         }
     }
 
@@ -35,6 +46,7 @@ impl PlayerKind {
             "iina" => Some(PlayerKind::Iina),
             "vlc" => Some(PlayerKind::Vlc),
             "android" | "androidintent" | "android-intent" => Some(PlayerKind::AndroidIntent),
+            "copy-url" | "copyurl" | "url" => Some(PlayerKind::CopyUrl),
             _ => None,
         }
     }
@@ -65,11 +77,65 @@ pub fn detect() -> Vec<PlayerKind> {
         players.push(PlayerKind::AndroidIntent);
     }
 
+    // Always offered last: a genuine local player is always preferable
+    // when one exists (this is never picked as the default, see
+    // `available_players.first()` at the launch site, unless nothing else
+    // was detected), but it should never be unavailable either, since it's
+    // the only way to use this app at all over an iOS SSH session.
+    players.push(PlayerKind::CopyUrl);
+
     players
 }
 
+/// True when this process looks like it's attached to an SSH session
+/// (checked via the env vars OpenSSH's server sets on the session it
+/// spawns, on both Unix and Windows). This is the one case where the
+/// native clipboard API would set the clipboard on the wrong machine, the
+/// remote box being SSH'd into, not the phone/laptop actually driving the
+/// session, so `copy_to_clipboard` falls back to OSC 52 there instead.
+fn is_remote_session() -> bool {
+    std::env::var("SSH_CONNECTION").is_ok()
+        || std::env::var("SSH_TTY").is_ok()
+        || std::env::var("SSH_CLIENT").is_ok()
+}
+
+/// Copies `text` to the terminal's clipboard via the OSC 52 escape
+/// sequence. The terminal *emulator* on the other end of a connection (not
+/// the remote shell) is what interprets it, so running this on a remote
+/// server still sets the clipboard on the phone/laptop actually driving the
+/// session. Not every terminal honors it, though, which is why
+/// `copy_to_clipboard` only falls back to this when it can't use a real
+/// clipboard API directly (i.e. an actual SSH session).
+fn copy_to_clipboard_osc52(text: &str) {
+    use base64::Engine;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(text);
+    print!("\x1b]52;c;{encoded}\x07");
+    let _ = std::io::Write::flush(&mut std::io::stdout());
+}
+
+/// Copies `text` to the clipboard, returning `true` if it was placed on a
+/// real, confirmed clipboard and `false` if it was only best-effort sent via
+/// OSC 52 (the SSH case, where there's no local clipboard to speak of and no
+/// way to confirm the terminal on the other end actually applied it).
+///
+/// A local desktop session always gets the native OS clipboard: it's the
+/// only thing guaranteed to actually work, since OSC 52 support and
+/// defaults vary a lot between terminals (some ignore it outright, e.g. the
+/// plain Windows console host outside Windows Terminal), and there's a real
+/// clipboard sitting right there to use instead.
+pub fn copy_to_clipboard(text: &str) -> bool {
+    if !is_remote_session()
+        && let Ok(mut clipboard) = arboard::Clipboard::new()
+        && clipboard.set_text(text).is_ok()
+    {
+        return true;
+    }
+    copy_to_clipboard_osc52(text);
+    false
+}
+
 pub fn supports_headers(kind: PlayerKind, headers: &[(String, String)]) -> bool {
-    if kind == PlayerKind::AndroidIntent {
+    if kind == PlayerKind::AndroidIntent || kind == PlayerKind::CopyUrl {
         return false;
     }
     #[cfg(target_os = "macos")]
@@ -82,6 +148,7 @@ pub fn supports_headers(kind: PlayerKind, headers: &[(String, String)]) -> bool 
         })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn command(
     kind: PlayerKind,
     url: &str,
@@ -90,6 +157,8 @@ pub fn command(
     window: Option<(u32, u32)>,
     resume_seconds: Option<u64>,
     tracker: Option<(&str, &str, usize, usize)>,
+    vlc_status: Option<(u16, &str)>,
+    title: Option<&str>,
 ) -> Command {
     match kind {
         PlayerKind::Mpv => mpv_command(
@@ -100,11 +169,77 @@ pub fn command(
             window,
             resume_seconds,
             tracker,
+            title,
         ),
-        PlayerKind::Iina => iina_command(url, subtitle, headers, window, resume_seconds, tracker),
-        PlayerKind::Vlc => vlc_command(url, subtitle, headers, window, resume_seconds),
+        PlayerKind::Iina => iina_command(
+            url,
+            subtitle,
+            headers,
+            window,
+            resume_seconds,
+            tracker,
+            title,
+        ),
+        PlayerKind::Vlc => vlc_command(
+            url,
+            subtitle,
+            headers,
+            window,
+            resume_seconds,
+            vlc_status,
+            title,
+        ),
         PlayerKind::AndroidIntent => android_intent_command(url),
+        PlayerKind::CopyUrl => unreachable!(
+            "PlayerKind::CopyUrl never spawns a process, since launch_player intercepts \
+             it before calling player::command"
+        ),
     }
+}
+
+/// Picks a free loopback port and a random one-shot password for VLC's
+/// built-in HTTP status interface, so playback progress can be polled for
+/// real instead of guessed from wall-clock elapsed time. Binding and
+/// immediately dropping a listener is the standard way to ask the OS for an
+/// unused port; the tiny window before VLC binds it is an acceptable risk
+/// for a local, single-user dev tool.
+pub fn generate_vlc_status_credentials() -> Option<(u16, String)> {
+    use rand::RngExt;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").ok()?;
+    let port = listener.local_addr().ok()?.port();
+    drop(listener);
+
+    let mut rng = rand::rng();
+    let password = (0..24)
+        .map(|_| format!("{:x}", rng.random_range(0..16)))
+        .collect::<String>();
+    Some((port, password))
+}
+
+/// Polls VLC's HTTP status interface for the real playback position, immune
+/// to the pausing/seeking drift a wall-clock estimate suffers from. Returns
+/// `(progress_seconds, duration_seconds, completed)`, or `None` if the
+/// interface isn't reachable (e.g. it failed to bind), in which case callers
+/// should fall back to the wall-clock estimate.
+pub async fn poll_vlc_status(
+    client: &reqwest::Client,
+    port: u16,
+    password: &str,
+) -> Option<(u64, u64, bool)> {
+    let response = client
+        .get(format!("http://127.0.0.1:{port}/requests/status.json"))
+        .basic_auth("", Some(password))
+        .timeout(std::time::Duration::from_secs(3))
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?;
+    let payload: serde_json::Value = response.json().await.ok()?;
+    let progress = payload.get("time").and_then(|v| v.as_u64())?;
+    let duration = payload.get("length").and_then(|v| v.as_u64())?;
+    let completed = duration > 0 && progress >= (duration as f64 * 0.90) as u64;
+    Some((progress, duration, completed))
 }
 
 fn build_player_process_command(executable: &str) -> Command {
@@ -158,6 +293,7 @@ fn android_intent_command(url: &str) -> Command {
     command
 }
 
+#[allow(clippy::too_many_arguments)]
 fn mpv_command(
     url: &str,
     subtitle: Option<&str>,
@@ -166,6 +302,7 @@ fn mpv_command(
     window: Option<(u32, u32)>,
     resume_seconds: Option<u64>,
     tracker: Option<(&str, &str, usize, usize)>,
+    title: Option<&str>,
 ) -> Command {
     let fallback = if cfg!(target_os = "windows") {
         "mpv.exe"
@@ -183,6 +320,21 @@ fn mpv_command(
 
     if !iina {
         command.arg("--idle=no").arg("--keep-open=no");
+    }
+
+    // Default to English for both tracks when the media has multiple
+    // embedded options. Both ISO 639 forms are listed since containers are
+    // inconsistent about which one they tag tracks with; mpv/IINA take the
+    // first match in this priority list and fall back to the track's own
+    // default flag if nothing matches.
+    command.arg(format!("{prefix}alang=eng,en"));
+    command.arg(format!("{prefix}slang=eng,en"));
+
+    // Without this, mpv/IINA derive the displayed title from the stream URL
+    // itself, which for these scraped/CDN sources is often a signed token
+    // or resource id rather than anything resembling the actual title.
+    if let Some(title) = title {
+        command.arg(format!("{prefix}force-media-title={title}"));
     }
 
     if let Some(start) = resume_seconds {
@@ -235,6 +387,7 @@ fn iina_command(
     window: Option<(u32, u32)>,
     resume_seconds: Option<u64>,
     tracker: Option<(&str, &str, usize, usize)>,
+    title: Option<&str>,
 ) -> Command {
     let configured = configured_executable("MOVIEBOX_IINA_PATH");
     let cli_global = std::path::Path::new("/Applications/IINA.app/Contents/MacOS/iina-cli");
@@ -268,6 +421,7 @@ fn iina_command(
         window,
         resume_seconds,
         tracker,
+        title,
     );
     for arg in mpv.get_args() {
         command.arg(arg);
@@ -283,6 +437,7 @@ fn iina_command(
     window: Option<(u32, u32)>,
     resume_seconds: Option<u64>,
     tracker: Option<(&str, &str, usize, usize)>,
+    title: Option<&str>,
 ) -> Command {
     mpv_command(
         url,
@@ -292,6 +447,7 @@ fn iina_command(
         window,
         resume_seconds,
         tracker,
+        title,
     )
 }
 
@@ -301,6 +457,8 @@ fn vlc_command(
     headers: &[(String, String)],
     window: Option<(u32, u32)>,
     resume_seconds: Option<u64>,
+    vlc_status: Option<(u16, &str)>,
+    title: Option<&str>,
 ) -> Command {
     let fallback = if cfg!(target_os = "windows") {
         "vlc.exe"
@@ -316,6 +474,43 @@ fn vlc_command(
             .arg(format!("--height={height}"));
     }
     command.arg("--play-and-exit");
+    // Force an independent instance: VLC's default "reuse an existing
+    // window" behavior on Windows means a spawned process can hand off to
+    // an already-open VLC and exit almost immediately, which would break
+    // both progress tracking below and our own launch/replace lifecycle.
+    command.arg("--no-one-instance");
+    // VLC's default network-caching (1000ms) leaves little headroom before
+    // a stalled/slow range-request response causes a hard stop on a network
+    // stream (observed as VLC closing while scrubbing). A few seconds of
+    // buffer costs nothing for local playback and gives remote sources more
+    // room to recover from a slow reconnect.
+    command.arg("--network-caching=3000");
+    // Seeking on an HTTP stream forces a new byte-range request; if the
+    // mirror drops the connection instead of answering it (common on the
+    // free/scraped hosts this app streams from), VLC's default behavior is
+    // to give up rather than retry, which surfaces as the window closing
+    // outright mid-scrub. This tells it to reconnect instead.
+    command.arg("--http-reconnect");
+    // Default to English for both tracks when the media has multiple
+    // embedded options, matching the mpv/IINA behavior above. Both ISO 639
+    // forms are listed since containers are inconsistent about which one
+    // they tag tracks with.
+    command.arg("--audio-language=eng,en");
+    command.arg("--sub-language=eng,en");
+    // Without this, VLC derives the window title from the stream URL
+    // itself, which for these scraped/CDN sources is often a signed token
+    // or resource id rather than anything resembling the actual title.
+    if let Some(title) = title {
+        command.arg(format!("--meta-title={title}"));
+    }
+
+    if let Some((port, password)) = vlc_status {
+        command
+            .arg("--extraintf=http")
+            .arg("--http-host=127.0.0.1")
+            .arg(format!("--http-port={port}"))
+            .arg(format!("--http-password={password}"));
+    }
 
     if let Some(start) = resume_seconds {
         if start > 0 {
@@ -652,6 +847,30 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
+    fn test_is_remote_session_checks_ssh_env_vars() {
+        // SAFETY: no other test reads or writes SSH_CONNECTION/SSH_TTY/
+        // SSH_CLIENT, and this test never yields between the unsafe blocks,
+        // so there's no window for another thread to observe a partial
+        // state.
+        unsafe {
+            std::env::remove_var("SSH_CONNECTION");
+            std::env::remove_var("SSH_TTY");
+            std::env::remove_var("SSH_CLIENT");
+        }
+        assert!(!is_remote_session());
+
+        unsafe {
+            std::env::set_var("SSH_CONNECTION", "1.2.3.4 1234 5.6.7.8 22");
+        }
+        assert!(is_remote_session());
+
+        unsafe {
+            std::env::remove_var("SSH_CONNECTION");
+        }
+        assert!(!is_remote_session());
+    }
+
+    #[test]
     fn test_format_mpv_script_opts_windows_paths() {
         let win_path = PathBuf::from(
             r"C:\Users\User\AppData\Local\MovieBox-Tui\playback\moviebox_123_1_1.json",
@@ -667,5 +886,192 @@ mod tests {
             PathBuf::from("/home/user/.local/share/moviebox-tui/playback/moviebox_123_1_1.json");
         let opts = format_mpv_script_opts("moviebox", "123", 1, 1, &unix_path);
         assert!(opts.contains("moviebox-state_file=/home/user/.local/share/moviebox-tui/playback/moviebox_123_1_1.json"));
+    }
+
+    #[test]
+    fn test_mpv_command_defaults_to_english_audio_and_subtitles() {
+        let command = mpv_command(
+            "http://example.com/x.mp4",
+            None,
+            &[],
+            false,
+            None,
+            None,
+            None,
+            None,
+        );
+        let args: Vec<_> = command.get_args().collect();
+        assert!(args.iter().any(|a| *a == "--alang=eng,en"));
+        assert!(args.iter().any(|a| *a == "--slang=eng,en"));
+    }
+
+    #[test]
+    fn test_iina_passthrough_defaults_to_english_audio_and_subtitles() {
+        let command = mpv_command(
+            "http://example.com/x.mp4",
+            None,
+            &[],
+            true,
+            None,
+            None,
+            None,
+            None,
+        );
+        let args: Vec<_> = command.get_args().collect();
+        assert!(args.iter().any(|a| *a == "--mpv-alang=eng,en"));
+        assert!(args.iter().any(|a| *a == "--mpv-slang=eng,en"));
+    }
+
+    #[test]
+    fn test_mpv_command_sets_force_media_title_when_provided() {
+        let command = mpv_command(
+            "http://example.com/eybcdwYp?download",
+            None,
+            &[],
+            false,
+            None,
+            None,
+            None,
+            Some("Arrival"),
+        );
+        let args: Vec<_> = command.get_args().collect();
+        assert!(args.iter().any(|a| *a == "--force-media-title=Arrival"));
+    }
+
+    #[test]
+    fn test_mpv_command_omits_force_media_title_when_absent() {
+        let command = mpv_command(
+            "http://example.com/x.mp4",
+            None,
+            &[],
+            false,
+            None,
+            None,
+            None,
+            None,
+        );
+        let args: Vec<_> = command.get_args().collect();
+        assert!(
+            !args
+                .iter()
+                .any(|a| a.to_string_lossy().contains("force-media-title"))
+        );
+    }
+
+    #[test]
+    fn test_iina_passthrough_sets_force_media_title_when_provided() {
+        let command = mpv_command(
+            "http://example.com/eybcdwYp?download",
+            None,
+            &[],
+            true,
+            None,
+            None,
+            None,
+            Some("Arrival"),
+        );
+        let args: Vec<_> = command.get_args().collect();
+        assert!(args.iter().any(|a| *a == "--mpv-force-media-title=Arrival"));
+    }
+
+    #[test]
+    fn test_vlc_command_defaults_to_english_audio_and_subtitles() {
+        let command: std::process::Command = vlc_command(
+            "http://example.com/x.mp4",
+            None,
+            &[],
+            None,
+            None,
+            None,
+            None,
+        );
+        let args: Vec<_> = command.get_args().collect();
+        assert!(args.iter().any(|a| *a == "--audio-language=eng,en"));
+        assert!(args.iter().any(|a| *a == "--sub-language=eng,en"));
+    }
+
+    #[test]
+    fn test_vlc_command_sets_higher_network_caching() {
+        let command: std::process::Command = vlc_command(
+            "http://example.com/x.mp4",
+            None,
+            &[],
+            None,
+            None,
+            None,
+            None,
+        );
+        let args: Vec<_> = command.get_args().collect();
+        assert!(args.iter().any(|a| *a == "--network-caching=3000"));
+    }
+
+    #[test]
+    fn test_vlc_command_reconnects_dropped_http_streams() {
+        let command: std::process::Command = vlc_command(
+            "http://example.com/x.mp4",
+            None,
+            &[],
+            None,
+            None,
+            None,
+            None,
+        );
+        let args: Vec<_> = command.get_args().collect();
+        assert!(args.iter().any(|a| *a == "--http-reconnect"));
+    }
+
+    #[test]
+    fn test_vlc_command_sets_meta_title_when_provided() {
+        let command: std::process::Command = vlc_command(
+            "http://example.com/eybcdwYp?download",
+            None,
+            &[],
+            None,
+            None,
+            None,
+            Some("Arrival - S01E01"),
+        );
+        let args: Vec<_> = command.get_args().collect();
+        assert!(args.iter().any(|a| *a == "--meta-title=Arrival - S01E01"));
+    }
+
+    #[test]
+    fn test_vlc_command_omits_meta_title_when_absent() {
+        let command: std::process::Command = vlc_command(
+            "http://example.com/x.mp4",
+            None,
+            &[],
+            None,
+            None,
+            None,
+            None,
+        );
+        let args: Vec<_> = command.get_args().collect();
+        assert!(
+            !args
+                .iter()
+                .any(|a| a.to_string_lossy().contains("meta-title"))
+        );
+    }
+
+    #[test]
+    fn test_player_kind_parse_roundtrips_copy_url() {
+        assert_eq!(PlayerKind::parse("copy-url"), Some(PlayerKind::CopyUrl));
+        assert_eq!(PlayerKind::parse("copyurl"), Some(PlayerKind::CopyUrl));
+        assert_eq!(PlayerKind::parse("url"), Some(PlayerKind::CopyUrl));
+        assert_eq!(PlayerKind::CopyUrl.config_key(), "copy-url");
+    }
+
+    #[test]
+    fn test_detect_always_includes_copy_url_as_last_resort() {
+        let players = detect();
+        assert_eq!(players.last(), Some(&PlayerKind::CopyUrl));
+    }
+
+    #[test]
+    fn test_copy_url_never_reports_supporting_headers() {
+        let headers = vec![("Referer".to_string(), "https://example.com".to_string())];
+        assert!(!supports_headers(PlayerKind::CopyUrl, &headers));
+        assert!(!supports_headers(PlayerKind::CopyUrl, &[]));
     }
 }

@@ -23,6 +23,16 @@ pub struct WatchHistoryItem {
 }
 
 impl WatchHistoryItem {
+    pub fn identity(&self) -> crate::models::SubjectIdentity<'_> {
+        crate::models::SubjectIdentity {
+            provider: &self.provider,
+            subject_id: &self.subject_id,
+            title: &self.title,
+            stype: self.stype,
+            release_year: &self.release_year,
+        }
+    }
+
     pub fn is_in_progress(&self) -> bool {
         if self.completed {
             return false;
@@ -116,6 +126,87 @@ impl WatchHistoryItem {
     }
 }
 
+/// Read-only summary for the Stats screen, computed purely from whatever's
+/// currently in `HistoryManager.recent` — which is capped at 100 entries, so
+/// this reflects recent activity, not a complete lifetime record.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WatchStats {
+    pub total_watch_seconds: u64,
+    pub completed_count: usize,
+    pub in_progress_count: usize,
+    /// (provider label, count), sorted most-watched first.
+    pub provider_counts: Vec<(String, usize)>,
+    /// (title, duration_seconds) of the longest completed watch.
+    pub longest_watch: Option<(String, u64)>,
+}
+
+pub fn compute_watch_stats(items: &[WatchHistoryItem]) -> WatchStats {
+    let total_watch_seconds = items.iter().map(|i| i.progress_seconds).sum();
+    let completed_count = items.iter().filter(|i| i.completed).count();
+    let in_progress_count = items.iter().filter(|i| i.is_in_progress()).count();
+
+    let mut provider_totals: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::new();
+    for item in items {
+        let label = crate::providers::models::ProviderKind::parse(&item.provider)
+            .map(|p| p.label().to_string())
+            .unwrap_or_else(|| item.provider.clone());
+        *provider_totals.entry(label).or_insert(0) += 1;
+    }
+    let mut provider_counts: Vec<(String, usize)> = provider_totals.into_iter().collect();
+    provider_counts.sort_by(|(a_label, a_count), (b_label, b_count)| {
+        b_count.cmp(a_count).then_with(|| a_label.cmp(b_label))
+    });
+
+    let longest_watch = items
+        .iter()
+        .filter(|i| i.completed)
+        .filter_map(|i| i.duration_seconds.map(|d| (i.title.clone(), d)))
+        .max_by_key(|(_, d)| *d);
+
+    WatchStats {
+        total_watch_seconds,
+        completed_count,
+        in_progress_count,
+        provider_counts,
+        longest_watch,
+    }
+}
+
+fn csv_escape(value: &str) -> String {
+    if value.contains(',') || value.contains('"') || value.contains('\n') {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_string()
+    }
+}
+
+/// Renders watch history as CSV for a human-readable archive, distinct from
+/// `Backup`'s JSON snapshot (a technical restore format, not meant to be
+/// opened or read elsewhere).
+pub fn history_to_csv(items: &[WatchHistoryItem]) -> String {
+    let mut csv = String::from(
+        "Title,Year,Type,Season,Episode,Provider,Completed,Progress Seconds,Duration Seconds,Watched At (Unix)\n",
+    );
+    for item in items {
+        let type_label = if item.stype == 2 { "Series" } else { "Movie" };
+        csv.push_str(&format!(
+            "{},{},{},{},{},{},{},{},{},{}\n",
+            csv_escape(&item.title),
+            csv_escape(&item.release_year),
+            type_label,
+            item.season,
+            item.episode,
+            csv_escape(&item.provider),
+            item.completed,
+            item.progress_seconds,
+            item.duration_seconds.unwrap_or(0),
+            item.timestamp,
+        ));
+    }
+    csv
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PendingPlaybackState {
     pub provider: String,
@@ -188,36 +279,7 @@ impl HistoryManager {
     }
 
     pub fn is_same_show(a: &WatchHistoryItem, b: &WatchHistoryItem) -> bool {
-        if a.stype != b.stype {
-            return false;
-        }
-
-        let prov_a = crate::providers::models::ProviderKind::parse(&a.provider);
-        let prov_b = crate::providers::models::ProviderKind::parse(&b.provider);
-        let same_provider = match (prov_a, prov_b) {
-            (Some(pa), Some(pb)) => pa == pb,
-            _ => a.provider.trim().eq_ignore_ascii_case(b.provider.trim()),
-        };
-
-        if !same_provider {
-            return false;
-        }
-
-        if !a.subject_id.is_empty() && !b.subject_id.is_empty() {
-            return a.subject_id == b.subject_id;
-        }
-
-        let clean_a = crate::providers::moviebox::clean_moviebox_title(&a.title);
-        let clean_b = crate::providers::moviebox::clean_moviebox_title(&b.title);
-        if !clean_a.is_empty() && clean_a.eq_ignore_ascii_case(&clean_b) {
-            let year_a = a.release_year.trim();
-            let year_b = b.release_year.trim();
-            if !year_a.is_empty() && !year_b.is_empty() {
-                return year_a == year_b;
-            }
-            return true;
-        }
-        false
+        a.identity().matches(&b.identity())
     }
 
     fn hydrate_watched_index(&mut self) {
@@ -411,6 +473,33 @@ impl HistoryManager {
         self.save();
     }
 
+    /// Merges in history from an imported backup: existing entries win
+    /// unless the incoming entry has a newer timestamp, and previously-seen
+    /// series/episodes are unioned in rather than replaced. Returns the
+    /// number of series/episodes newly added (not counting merged updates).
+    pub fn import_merge(&mut self, other: &HistoryManager) -> usize {
+        let mut added = 0;
+        for item in &other.recent {
+            if let Some(existing) = self.recent.iter_mut().find(|e| Self::is_same_show(e, item)) {
+                if item.timestamp > existing.timestamp {
+                    *existing = item.clone();
+                }
+            } else {
+                self.recent.push(item.clone());
+                added += 1;
+            }
+        }
+        self.watched.extend(other.watched.iter().cloned());
+
+        if self.recent.len() > 100 {
+            self.recent.sort_by_key(|i| i.timestamp);
+            let excess = self.recent.len() - 100;
+            self.recent.drain(0..excess);
+        }
+        self.save();
+        added
+    }
+
     pub fn update_cover_url(&mut self, subject_id: &str, cover_url: &str) {
         let mut modified = false;
         for item in &mut self.recent {
@@ -439,6 +528,24 @@ impl HistoryManager {
             return item.completed;
         }
         false
+    }
+
+    /// Every `(season, episode)` of a title marked watched, in order. A movie is `(0, 1)`.
+    pub fn watched_episodes(&self, provider: &str, subject_id: &str) -> Vec<(usize, usize)> {
+        let canon = crate::providers::models::ProviderKind::parse(provider)
+            .map(|p| p.cache_key())
+            .unwrap_or(provider);
+        let prefix = format!("{canon}::{subject_id}::");
+        let mut out: Vec<(usize, usize)> = self
+            .watched
+            .iter()
+            .filter_map(|key| {
+                let (season, episode) = key.strip_prefix(&prefix)?.split_once("::")?;
+                Some((season.parse().ok()?, episode.parse().ok()?))
+            })
+            .collect();
+        out.sort_unstable();
+        out
     }
 
     pub fn reconcile_pending_playback_states(&mut self) {
@@ -583,6 +690,23 @@ mod tests {
     }
 
     #[test]
+    fn watched_episodes_lists_one_titles_marks_in_order() {
+        let mut h = HistoryManager::default();
+        h.mark_watched(dummy_item("moviebox", "mb_1", "Show", 2, "2020", 2, 1));
+        h.mark_watched(dummy_item("moviebox", "mb_1", "Show", 2, "2020", 1, 3));
+        h.mark_watched(dummy_item("moviebox", "mb_1", "Show", 2, "2020", 1, 1));
+        h.mark_watched(dummy_item("moviebox", "mb_2", "Other", 2, "2021", 1, 1));
+        assert_eq!(
+            h.watched_episodes("moviebox", "mb_1"),
+            vec![(1, 1), (1, 3), (2, 1)]
+        );
+        assert_eq!(h.watched_episodes("MovieBox", "mb_2"), vec![(1, 1)]);
+        assert!(h.watched_episodes("moviebox", "mb_3").is_empty());
+        // Another provider's identical id is a different title.
+        assert!(h.watched_episodes("fourkhdhub", "mb_1").is_empty());
+    }
+
+    #[test]
     fn test_is_same_show_canonical_identity() {
         let ep1 = dummy_item("moviebox", "mb_100", "Breaking Bad", 2, "2008", 1, 1);
         let ep2 = dummy_item("moviebox", "mb_100", "Breaking Bad", 2, "2008", 1, 2);
@@ -621,6 +745,50 @@ mod tests {
     }
 
     #[test]
+    fn test_import_merge_adds_new_and_keeps_newer_timestamp() {
+        let mut manager = HistoryManager {
+            recent: vec![dummy_item("moviebox", "mb_series", "Show", 2, "2024", 1, 1)],
+            watched: HashSet::new(),
+        };
+
+        let mut newer_episode = dummy_item("moviebox", "mb_series", "Show", 2, "2024", 1, 2);
+        newer_episode.timestamp = 5000;
+        let mut incoming = HistoryManager::default();
+        incoming.recent.push(newer_episode);
+        incoming
+            .recent
+            .push(dummy_item("moviebox", "mb_other", "Other", 1, "2020", 0, 0));
+
+        let added = manager.import_merge(&incoming);
+        assert_eq!(added, 1);
+        assert_eq!(manager.recent.len(), 2);
+        let show = manager
+            .recent
+            .iter()
+            .find(|i| i.subject_id == "mb_series")
+            .unwrap();
+        assert_eq!(show.episode, 2);
+    }
+
+    #[test]
+    fn test_import_merge_does_not_overwrite_newer_local_entry() {
+        let mut local_item = dummy_item("moviebox", "mb_series", "Show", 2, "2024", 1, 5);
+        local_item.timestamp = 9000;
+        let mut manager = HistoryManager {
+            recent: vec![local_item],
+            watched: HashSet::new(),
+        };
+
+        let mut stale_incoming = dummy_item("moviebox", "mb_series", "Show", 2, "2024", 1, 1);
+        stale_incoming.timestamp = 1000;
+        let mut incoming = HistoryManager::default();
+        incoming.recent.push(stale_incoming);
+
+        manager.import_merge(&incoming);
+        assert_eq!(manager.recent[0].episode, 5);
+    }
+
+    #[test]
     fn test_reconciliation_preserves_completed_episodes_when_recent_advanced() {
         let mut manager = HistoryManager {
             recent: vec![dummy_item("moviebox", "mb_series", "Show", 2, "2024", 1, 2)],
@@ -650,5 +818,103 @@ mod tests {
         assert!(!state_file.exists());
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_compute_watch_stats_sums_progress_and_counts_by_state() {
+        let mut watched = dummy_item("moviebox", "mb_1", "Dune", 1, "2021", 0, 0);
+        watched.completed = true;
+        watched.progress_seconds = 3600;
+        watched.duration_seconds = Some(3600);
+
+        let mut in_progress = dummy_item("moviebox", "mb_2", "Arrival", 1, "2016", 0, 0);
+        in_progress.completed = false;
+        in_progress.progress_seconds = 1800;
+        in_progress.duration_seconds = Some(7200);
+
+        let stats = compute_watch_stats(&[watched, in_progress]);
+        assert_eq!(stats.total_watch_seconds, 5400);
+        assert_eq!(stats.completed_count, 1);
+        assert_eq!(stats.in_progress_count, 1);
+    }
+
+    #[test]
+    fn test_compute_watch_stats_provider_counts_sorted_desc() {
+        let a = dummy_item("moviebox", "mb_1", "A", 1, "2021", 0, 0);
+        let b = dummy_item("moviebox", "mb_2", "B", 1, "2021", 0, 0);
+        let c = dummy_item("fourkhdhub", "fk_1", "C", 1, "2021", 0, 0);
+
+        let stats = compute_watch_stats(&[a, b, c]);
+        assert_eq!(stats.provider_counts[0], ("MovieBox".to_string(), 2));
+        assert_eq!(stats.provider_counts[1], ("4KHDHub".to_string(), 1));
+    }
+
+    #[test]
+    fn test_compute_watch_stats_longest_watch_among_completed_only() {
+        let mut short_completed = dummy_item("moviebox", "mb_1", "Short", 1, "2021", 0, 0);
+        short_completed.completed = true;
+        short_completed.duration_seconds = Some(1800);
+
+        let mut long_in_progress =
+            dummy_item("moviebox", "mb_2", "LongUnfinished", 1, "2021", 0, 0);
+        long_in_progress.completed = false;
+        long_in_progress.duration_seconds = Some(10800);
+
+        let mut long_completed = dummy_item("moviebox", "mb_3", "LongFinished", 1, "2021", 0, 0);
+        long_completed.completed = true;
+        long_completed.duration_seconds = Some(7200);
+
+        let stats = compute_watch_stats(&[short_completed, long_in_progress, long_completed]);
+        assert_eq!(
+            stats.longest_watch,
+            Some(("LongFinished".to_string(), 7200))
+        );
+    }
+
+    #[test]
+    fn test_history_to_csv_header_and_row() {
+        let item = dummy_item("moviebox", "mb_1", "Dune", 1, "2021", 0, 0);
+        let csv = history_to_csv(&[item]);
+        let mut lines = csv.lines();
+        assert_eq!(
+            lines.next().unwrap(),
+            "Title,Year,Type,Season,Episode,Provider,Completed,Progress Seconds,Duration Seconds,Watched At (Unix)"
+        );
+        assert_eq!(
+            lines.next().unwrap(),
+            "Dune,2021,Movie,0,0,moviebox,false,1800,3600,1000"
+        );
+    }
+
+    #[test]
+    fn test_history_to_csv_escapes_commas_and_quotes_in_title() {
+        let item = dummy_item(
+            "moviebox",
+            "mb_1",
+            "Dune: Part Two, \"Extended\"",
+            1,
+            "2021",
+            0,
+            0,
+        );
+        let csv = history_to_csv(&[item]);
+        assert!(csv.contains("\"Dune: Part Two, \"\"Extended\"\"\""));
+    }
+
+    #[test]
+    fn test_history_to_csv_series_type_label() {
+        let item = dummy_item("moviebox", "mb_1", "Breaking Bad", 2, "2008", 1, 3);
+        let csv = history_to_csv(&[item]);
+        assert!(csv.lines().nth(1).unwrap().contains(",Series,1,3,"));
+    }
+
+    #[test]
+    fn test_compute_watch_stats_empty_input() {
+        let stats = compute_watch_stats(&[]);
+        assert_eq!(stats.total_watch_seconds, 0);
+        assert_eq!(stats.completed_count, 0);
+        assert_eq!(stats.in_progress_count, 0);
+        assert!(stats.provider_counts.is_empty());
+        assert!(stats.longest_watch.is_none());
     }
 }

@@ -37,6 +37,7 @@ fn search_view_state(state: &AppState) -> SearchViewState {
     } else if !state.search_query.trim().is_empty()
         || state.active_browse_preset.is_some()
         || state.active_addon_catalog.is_some()
+        || state.active_homepage_category.is_some()
     {
         SearchViewState::NoResults
     } else {
@@ -134,6 +135,8 @@ fn render_search_state(
                 format!("Loading {}{dots}", preset.label())
             } else if let Some(catalog) = &state.active_addon_catalog {
                 format!("Loading {}{dots}", catalog.label)
+            } else if let Some(category) = &state.active_homepage_category {
+                format!("Loading {category}{dots}")
             } else if state.is_homepage_mode {
                 format!("Loading discover{dots}")
             } else if !state.search_query.trim().is_empty() {
@@ -154,6 +157,8 @@ fn render_search_state(
                 format!("No items found for {}", preset.label())
             } else if let Some(catalog) = &state.active_addon_catalog {
                 format!("No items found for {}", catalog.label)
+            } else if let Some(category) = &state.active_homepage_category {
+                format!("No items found for {category}")
             } else if state.search_query.trim().eq_ignore_ascii_case("/history") {
                 "No watch history found".to_string()
             } else if !state.search_query.trim().is_empty() {
@@ -190,6 +195,336 @@ fn render_search_state(
     };
 
     frame.render_widget(Paragraph::new(line).alignment(Alignment::Center), rows[1]);
+}
+
+/// Renders the Favorites landing card and returns the height it used (0 if
+/// nothing was drawn), so callers can stack another card below it.
+fn render_favorites_landing(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) -> u16 {
+    if area.height < 2 || area.width < 20 {
+        return 0;
+    }
+
+    let items: Vec<crate::favorites::FavoriteItem> = state
+        .favorites_landing_items()
+        .into_iter()
+        .cloned()
+        .collect();
+    if items.is_empty() {
+        return 0;
+    }
+
+    let overflow = state.favorites.items.len().saturating_sub(items.len());
+    let card_width = area.width.clamp(20, 56);
+    let row_count = items.len() as u16;
+    let overflow_row = u16::from(overflow > 0);
+    let content_height = (1 + row_count + overflow_row).min(area.height);
+
+    let card = Rect {
+        x: area.x + area.width.saturating_sub(card_width) / 2,
+        y: area.y,
+        width: card_width,
+        height: content_height,
+    };
+
+    let mut constraints = vec![Constraint::Length(1)];
+    constraints.extend(std::iter::repeat_n(Constraint::Length(1), items.len()));
+    if overflow > 0 {
+        constraints.push(Constraint::Length(1));
+    }
+    let sections = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints(constraints)
+        .split(card);
+
+    let header_style = if state.favorites_focus {
+        theme.title
+    } else {
+        theme.subtext1
+    };
+    frame.render_widget(
+        Paragraph::new("Favorites")
+            .style(header_style)
+            .alignment(Alignment::Center),
+        sections[0],
+    );
+
+    let selected = if state.favorites_focus {
+        state.favorites_landing_state.selected()
+    } else {
+        None
+    };
+
+    for (i, item) in items.iter().enumerate() {
+        let Some(row_area) = sections.get(1 + i) else {
+            break;
+        };
+        let is_selected = selected == Some(i);
+        let type_tag = if item.stype == 2 { "Series" } else { "Movie" };
+        let prefix = if is_selected {
+            if state.basic_terminal { "> " } else { "▌ " }
+        } else {
+            "  "
+        };
+        let title_style = if is_selected {
+            theme.title.add_modifier(Modifier::BOLD)
+        } else {
+            theme.text
+        };
+        let new_count = state
+            .new_episode_alerts
+            .get(&format!("{}::{}", item.provider, item.subject_id))
+            .copied();
+        let badge = new_count.map(|n| format!("  +{n} new")).unwrap_or_default();
+        let max_title_width = row_area.width.saturating_sub(14 + badge.len() as u16) as usize;
+        let mut spans = vec![
+            Span::styled(prefix, theme.accent),
+            Span::styled(
+                crate::tui::text::truncate_width(&item.title, max_title_width),
+                title_style,
+            ),
+            Span::styled(format!("  {type_tag}"), theme.text_dim),
+        ];
+        if !badge.is_empty() {
+            spans.push(Span::styled(
+                badge,
+                theme.accent.add_modifier(Modifier::BOLD),
+            ));
+        }
+        frame.render_widget(Paragraph::new(Line::from(spans)), *row_area);
+    }
+
+    if overflow > 0 {
+        if let Some(row_area) = sections.last() {
+            frame.render_widget(
+                Paragraph::new(format!("+{overflow} more • /favorites"))
+                    .style(theme.text_dim)
+                    .alignment(Alignment::Center),
+                *row_area,
+            );
+        }
+    }
+
+    content_height
+}
+
+/// Renders the Continue Watching landing card and returns the height it
+/// used (0 if nothing was drawn), so callers can stack another card below it.
+fn render_continue_watching_landing(
+    frame: &mut Frame,
+    area: Rect,
+    state: &AppState,
+    theme: &Theme,
+) -> u16 {
+    if area.height < 2 || area.width < 20 {
+        return 0;
+    }
+
+    let items: Vec<crate::history::WatchHistoryItem> = state
+        .continue_watching_items()
+        .into_iter()
+        .cloned()
+        .collect();
+    if items.is_empty() {
+        return 0;
+    }
+
+    let total_in_progress = state
+        .history
+        .recent
+        .iter()
+        .filter(|item| item.is_in_progress())
+        .count();
+    let overflow = total_in_progress.saturating_sub(items.len());
+    let card_width = area.width.clamp(20, 56);
+    let row_count = items.len() as u16;
+    let overflow_row = u16::from(overflow > 0);
+    let content_height = (1 + row_count + overflow_row).min(area.height);
+
+    let card = Rect {
+        x: area.x + area.width.saturating_sub(card_width) / 2,
+        y: area.y,
+        width: card_width,
+        height: content_height,
+    };
+
+    let mut constraints = vec![Constraint::Length(1)];
+    constraints.extend(std::iter::repeat_n(Constraint::Length(1), items.len()));
+    if overflow > 0 {
+        constraints.push(Constraint::Length(1));
+    }
+    let sections = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints(constraints)
+        .split(card);
+
+    let header_style = if state.continue_watching_focus {
+        theme.title
+    } else {
+        theme.subtext1
+    };
+    frame.render_widget(
+        Paragraph::new("Continue Watching")
+            .style(header_style)
+            .alignment(Alignment::Center),
+        sections[0],
+    );
+
+    let selected = if state.continue_watching_focus {
+        state.continue_watching_landing_state.selected()
+    } else {
+        None
+    };
+
+    for (i, item) in items.iter().enumerate() {
+        let Some(row_area) = sections.get(1 + i) else {
+            break;
+        };
+        let is_selected = selected == Some(i);
+        let prefix = if is_selected {
+            if state.basic_terminal { "> " } else { "▌ " }
+        } else {
+            "  "
+        };
+        let title_style = if is_selected {
+            theme.title.add_modifier(Modifier::BOLD)
+        } else {
+            theme.text
+        };
+        let progress_tag = if item.stype == 2 {
+            format!("S{:02}E{:02}", item.season, item.episode)
+        } else {
+            item.progress_percentage()
+                .map(|p| format!("{p:.0}%"))
+                .unwrap_or_default()
+        };
+        let max_title_width = row_area
+            .width
+            .saturating_sub(6 + crate::tui::text::width(&progress_tag) as u16)
+            as usize;
+        let line = Line::from(vec![
+            Span::styled(prefix, theme.accent),
+            Span::styled(
+                crate::tui::text::truncate_width(&item.title, max_title_width),
+                title_style,
+            ),
+            Span::styled(format!("  {progress_tag}"), theme.text_dim),
+        ]);
+        frame.render_widget(Paragraph::new(line), *row_area);
+    }
+
+    if overflow > 0 {
+        if let Some(row_area) = sections.last() {
+            frame.render_widget(
+                Paragraph::new(format!("+{overflow} more • /history"))
+                    .style(theme.text_dim)
+                    .alignment(Alignment::Center),
+                *row_area,
+            );
+        }
+    }
+
+    content_height
+}
+
+/// Renders the Top Movies landing card and returns the height it used (0 if
+/// nothing was drawn), so callers can stack another card below it. Sourced
+/// straight from the provider's own "Top Movies" homepage shelf.
+fn render_top_movies_landing(
+    frame: &mut Frame,
+    area: Rect,
+    state: &AppState,
+    theme: &Theme,
+) -> u16 {
+    if area.height < 2 || area.width < 20 {
+        return 0;
+    }
+
+    let items = state.top_movies_landing_items();
+    if items.is_empty() {
+        return 0;
+    }
+
+    let overflow = state.top_movies.len().saturating_sub(items.len());
+    let card_width = area.width.clamp(20, 56);
+    let row_count = items.len() as u16;
+    let overflow_row = u16::from(overflow > 0);
+    let content_height = (1 + row_count + overflow_row).min(area.height);
+
+    let card = Rect {
+        x: area.x + area.width.saturating_sub(card_width) / 2,
+        y: area.y,
+        width: card_width,
+        height: content_height,
+    };
+
+    let mut constraints = vec![Constraint::Length(1)];
+    constraints.extend(std::iter::repeat_n(Constraint::Length(1), items.len()));
+    if overflow > 0 {
+        constraints.push(Constraint::Length(1));
+    }
+    let sections = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints(constraints)
+        .split(card);
+
+    let header_style = if state.top_movies_focus {
+        theme.title
+    } else {
+        theme.subtext1
+    };
+    frame.render_widget(
+        Paragraph::new("Top Movies")
+            .style(header_style)
+            .alignment(Alignment::Center),
+        sections[0],
+    );
+
+    let selected = if state.top_movies_focus {
+        state.top_movies_landing_state.selected()
+    } else {
+        None
+    };
+
+    for (i, item) in items.iter().enumerate() {
+        let Some(row_area) = sections.get(1 + i) else {
+            break;
+        };
+        let is_selected = selected == Some(i);
+        let type_tag = if item.stype == 2 { "Series" } else { "Movie" };
+        let prefix = if is_selected {
+            if state.basic_terminal { "> " } else { "▌ " }
+        } else {
+            "  "
+        };
+        let title_style = if is_selected {
+            theme.title.add_modifier(Modifier::BOLD)
+        } else {
+            theme.text
+        };
+        let max_title_width = row_area.width.saturating_sub(14) as usize;
+        let line = Line::from(vec![
+            Span::styled(prefix, theme.accent),
+            Span::styled(
+                crate::tui::text::truncate_width(&item.title, max_title_width),
+                title_style,
+            ),
+            Span::styled(format!("  {type_tag}"), theme.text_dim),
+        ]);
+        frame.render_widget(Paragraph::new(line), *row_area);
+    }
+
+    if overflow > 0 {
+        if let Some(row_area) = sections.last() {
+            frame.render_widget(
+                Paragraph::new(format!("+{overflow} more • /browse"))
+                    .style(theme.text_dim)
+                    .alignment(Alignment::Center),
+                *row_area,
+            );
+        }
+    }
+
+    content_height
 }
 
 fn search_content(
@@ -329,6 +664,7 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &mut AppState, theme: &Theme) 
                 Constraint::Length(1),
                 Constraint::Length(3),
                 Constraint::Length(1),
+                Constraint::Length(1),
                 Constraint::Min(0),
                 Constraint::Length(1),
                 Constraint::Length(1),
@@ -377,6 +713,44 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &mut AppState, theme: &Theme) 
                 show_cursor,
                 true,
             );
+        }
+
+        if state.continue_watching_visible()
+            || state.favorites_landing_visible()
+            || state.top_movies_landing_visible()
+        {
+            let landing_area = vertical_chunks[6];
+            let mut y = landing_area.y;
+            if state.continue_watching_visible() {
+                let sub_area = Rect {
+                    y,
+                    height: landing_area.height.saturating_sub(y - landing_area.y),
+                    ..landing_area
+                };
+                let used = render_continue_watching_landing(frame, sub_area, state, theme);
+                if used > 0 {
+                    y += used + 1;
+                }
+            }
+            if state.favorites_landing_visible() {
+                let sub_area = Rect {
+                    y,
+                    height: landing_area.height.saturating_sub(y - landing_area.y),
+                    ..landing_area
+                };
+                let used = render_favorites_landing(frame, sub_area, state, theme);
+                if used > 0 {
+                    y += used + 1;
+                }
+            }
+            if state.top_movies_landing_visible() {
+                let sub_area = Rect {
+                    y,
+                    height: landing_area.height.saturating_sub(y - landing_area.y),
+                    ..landing_area
+                };
+                render_top_movies_landing(frame, sub_area, state, theme);
+            }
         }
 
         let ctrl_s = crate::tui::text::ctrl_key("S");
@@ -452,7 +826,7 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &mut AppState, theme: &Theme) 
 
         frame.render_widget(
             Paragraph::new(Line::from(mode_spans)).alignment(Alignment::Center),
-            vertical_chunks[6],
+            vertical_chunks[7],
         );
 
         let util_spans = vec![
@@ -469,7 +843,7 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &mut AppState, theme: &Theme) 
 
         frame.render_widget(
             Paragraph::new(Line::from(util_spans)).alignment(Alignment::Center),
-            vertical_chunks[7],
+            vertical_chunks[8],
         );
     } else {
         if state.is_loading && state.search_results.is_empty() {
@@ -536,6 +910,17 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &mut AppState, theme: &Theme) 
             };
             let results_area = results_chunk;
             let selected_idx = state.search_list_state.selected();
+            // Only a unified (all-providers) search can mix providers in one
+            // list; every other list (a single provider's search, a
+            // homepage shelf, a category) is provider-uniform by
+            // construction, so this doubles as "was this a unified search"
+            // without needing a separate flag to keep in sync.
+            let mixed_providers = state.search_results.first().is_some_and(|first| {
+                state
+                    .search_results
+                    .iter()
+                    .any(|r| r.provider != first.provider)
+            });
 
             let row_height = state.poster_rows.max(3) + 1;
             state.visible_items = (results_area.height as usize) / (row_height as usize);
@@ -671,7 +1056,20 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &mut AppState, theme: &Theme) 
                     .split(text_area);
 
                 let title_style = if is_selected { theme.title } else { theme.text };
-                let max_title_width = text_area.width.saturating_sub(4) as usize;
+                // TV channels are never favoritable (see current_favorite_candidate), so
+                // this is always false for TV mode's channel list, keeping it byte-identical.
+                let is_favorited = res.stype != 3
+                    && state
+                        .favorites
+                        .is_favorite(&crate::models::SubjectIdentity {
+                            provider: res.provider.cache_key(),
+                            subject_id: &res.id,
+                            title: &res.title,
+                            stype: res.stype,
+                            release_year: &res.release_year,
+                        });
+                let title_reserved = if is_favorited { 6 } else { 4 };
+                let max_title_width = text_area.width.saturating_sub(title_reserved) as usize;
                 let display_title = crate::tui::text::truncate_width(&res.title, max_title_width);
 
                 let mut type_tag = if state.is_tv_mode || res.stype == 3 {
@@ -689,10 +1087,15 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &mut AppState, theme: &Theme) 
                     type_tag = "Unknown".to_string();
                 }
 
-                let title_line = ratatui::text::Line::from(vec![
-                    ratatui::text::Span::raw(" "),
-                    ratatui::text::Span::styled(display_title, title_style),
-                ]);
+                let mut title_spans = vec![ratatui::text::Span::raw(" ")];
+                if is_favorited {
+                    title_spans.push(ratatui::text::Span::styled(
+                        if state.basic_terminal { "* " } else { "★ " },
+                        theme.rating,
+                    ));
+                }
+                title_spans.push(ratatui::text::Span::styled(display_title, title_style));
+                let title_line = ratatui::text::Line::from(title_spans);
                 if text_layout[1].height > 0 {
                     frame.render_widget(Paragraph::new(title_line), text_layout[1]);
                 }
@@ -818,6 +1221,14 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &mut AppState, theme: &Theme) 
                     } else {
                         push_year!();
                         info_spans.push(ratatui::text::Span::styled(&type_tag, theme.text));
+                    }
+
+                    if mixed_providers {
+                        info_spans.push(ratatui::text::Span::styled(" • ", theme.text_dim));
+                        info_spans.push(ratatui::text::Span::styled(
+                            res.provider.to_string(),
+                            theme.text,
+                        ));
                     }
                 }
 
@@ -1127,11 +1538,13 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &mut AppState, theme: &Theme) 
         let addons_count = state.installed_addons.len();
         let total_rows = state.addon_manager_rows().len();
         let popup_width = 76u16.min(area.width.saturating_sub(4)).max(56);
+        let curated_count = crate::providers::addons::models::CURATED_ADDONS.len() as u16;
         let popup_height = if state.addon_input_active {
             7u16
         } else {
             (addons_count as u16)
-                .saturating_add(6)
+                .saturating_add(curated_count)
+                .saturating_add(8)
                 .min(area.height.saturating_sub(4))
                 .max(7)
         };
@@ -1231,6 +1644,7 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &mut AppState, theme: &Theme) 
             let sections = ratatui::layout::Layout::vertical([
                 ratatui::layout::Constraint::Min(1),
                 ratatui::layout::Constraint::Length(1),
+                ratatui::layout::Constraint::Length(curated_count + 1),
                 ratatui::layout::Constraint::Length(2),
             ])
             .split(inner_area);
@@ -1312,6 +1726,33 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &mut AppState, theme: &Theme) 
                 ratatui::text::Line::from(vec![ratatui::text::Span::raw(" "), add_button]);
             frame.render_widget(ratatui::widgets::Paragraph::new(button_line), sections[1]);
 
+            let mut curated_lines = vec![ratatui::text::Line::from(vec![
+                ratatui::text::Span::raw("   "),
+                ratatui::text::Span::styled("Quick Add", theme.muted),
+            ])];
+            for (index, (label, _)) in crate::providers::addons::models::CURATED_ADDONS
+                .iter()
+                .enumerate()
+            {
+                let row_idx = state.installed_addons.len() + 3 + index;
+                let is_selected = state.addon_manager_selected == row_idx;
+                let prefix = if is_selected {
+                    if state.basic_terminal { "> " } else { "▌ " }
+                } else {
+                    "  "
+                };
+                let style = if is_selected {
+                    theme.sapphire.add_modifier(ratatui::style::Modifier::BOLD)
+                } else {
+                    theme.text
+                };
+                curated_lines.push(ratatui::text::Line::from(vec![
+                    ratatui::text::Span::raw(" "),
+                    ratatui::text::Span::styled(format!("{prefix}[+] {label}"), style),
+                ]));
+            }
+            frame.render_widget(ratatui::widgets::Paragraph::new(curated_lines), sections[2]);
+
             let footer = ratatui::text::Line::from(vec![
                 crate::tui::overlay::key_hint("↑↓←→", "Move", theme),
                 ratatui::text::Span::raw("  "),
@@ -1330,7 +1771,7 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &mut AppState, theme: &Theme) 
                             .borders(ratatui::widgets::Borders::TOP)
                             .border_style(theme.muted),
                     ),
-                sections[2],
+                sections[3],
             );
         }
     }
@@ -1341,11 +1782,17 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &mut AppState, theme: &Theme) 
                 .into_iter()
                 .map(|target| target.label)
                 .collect()
-        } else {
-            crate::tui::state::BrowsePreset::ALL
-                .iter()
-                .map(|preset| preset.label().to_string())
+        } else if state.active_provider == crate::providers::models::ProviderKind::FourKHdHub {
+            ["Trending".to_string(), "Top Rated".to_string()]
+                .into_iter()
+                .chain(
+                    crate::providers::fourkhdhub::GENRE_CATEGORIES
+                        .iter()
+                        .map(|(label, _)| label.to_string()),
+                )
                 .collect()
+        } else {
+            state.browse_menu_labels()
         };
         crate::tui::clear_area(frame, area, theme);
         crate::tui::overlay::picker(

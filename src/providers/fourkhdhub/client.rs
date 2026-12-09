@@ -60,6 +60,27 @@ impl FourKHdHubClient {
         parser::parse_search(&self.base_url, &html)
     }
 
+    /// The site organizes its own catalog into `/category/{slug}/` archive
+    /// pages (genres, OTT platforms, languages) using the same card markup
+    /// as search results, so the existing search parser reads them as-is.
+    pub async fn category(
+        &self,
+        slug: &str,
+        page: usize,
+    ) -> Result<Vec<CatalogItem>, FourKHdHubError> {
+        let path = if page > 1 {
+            format!("category/{slug}/page/{page}/")
+        } else {
+            format!("category/{slug}/")
+        };
+        let url = self
+            .base_url
+            .join(&path)
+            .map_err(|_| FourKHdHubError::InvalidUrl(path))?;
+        let html = self.fetch_text(url).await?;
+        parser::parse_search(&self.base_url, &html)
+    }
+
     pub async fn details(&self, id: &str) -> Result<MediaDetails, FourKHdHubError> {
         let url = self.provider_url(id)?;
         let html = self.fetch_text(url).await?;
@@ -89,12 +110,13 @@ impl FourKHdHubClient {
         let referer = self.base_url.as_str().trim_end_matches('/').to_string();
         let mut last_error = None;
         for mirror in &release.mirrors {
-            let candidates = if mirror.resolver_url.contains("hubcloud.") {
-                hubcloud::resolve(&self.client, &mirror.resolver_url).await
-            } else if mirror.resolver_url.contains("hubdrive.") {
-                hubcloud::resolve_hubdrive(&self.client, &mirror.resolver_url).await
+            let resolver_url = self.unwrap_mirror_url(&mirror.resolver_url).await;
+            let candidates = if resolver_url.contains("hubcloud.") {
+                hubcloud::resolve(&self.client, &resolver_url).await
+            } else if resolver_url.contains("hubdrive.") {
+                hubcloud::resolve_hubdrive(&self.client, &resolver_url).await
             } else {
-                hubcloud::validate_playback_url(&mirror.resolver_url)
+                hubcloud::validate_playback_url(&resolver_url)
                     .map(|url| vec![(url, mirror.label.clone(), mirror.headers.clone())])
             };
             if let Ok(candidates) = candidates {
@@ -148,6 +170,27 @@ impl FourKHdHubClient {
         Err(FourKHdHubError::NoPlayableMirror(
             last_error.unwrap_or_else(|| "all mirrors rejected the stream probe".into()),
         ))
+    }
+
+    /// Mirror links on 4KHDHub point at a redirect gateway rather than at
+    /// HubCloud/HubDrive directly; this resolves one to its real destination.
+    /// Anything that isn't a gateway (including a direct HubCloud/HubDrive
+    /// link) comes back unchanged.
+    async fn unwrap_mirror_url(&self, url: &str) -> String {
+        if url.contains("hubcloud.") || url.contains("hubdrive.") {
+            return url.to_string();
+        }
+        match hubcloud::unwrap_gateway(&self.client, url).await {
+            Some(target) => {
+                log::info!(
+                    "4KHDHub gateway unwrapped: {} -> {}",
+                    crate::logging::sanitize_url(url),
+                    crate::logging::sanitize_url(&target)
+                );
+                target
+            }
+            None => url.to_string(),
+        }
     }
 
     async fn preflight(

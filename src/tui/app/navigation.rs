@@ -373,6 +373,97 @@ impl App {
             .or_else(|| item.get("_fourk_release"))
             .and_then(|value| serde_json::from_value(value.clone()).ok())
     }
+
+    fn open_continue_watching(&mut self, index: usize) {
+        let Some(item) = self
+            .state
+            .continue_watching_items()
+            .get(index)
+            .map(|item| (*item).clone())
+        else {
+            return;
+        };
+        let subject_id = item.subject_id.clone();
+        let title = item.title.clone();
+
+        self.state.active_provider = ProviderKind::parse(&item.provider).unwrap_or_else(|| {
+            log::warn!(
+                "unknown continue-watching provider '{}'; defaulting to MovieBox",
+                item.provider
+            );
+            ProviderKind::MovieBox
+        });
+        self.state.active_screen = Screen::Details;
+        self.state.active_subject_id = Some(subject_id.clone());
+        self.state.selected_details = Some(serde_json::json!({
+            "id": subject_id.clone(),
+            "subjectId": subject_id.clone(),
+            "title": item.title,
+            "subjectType": item.stype,
+            "releaseDate": item.release_year,
+            "cover": { "url": item.cover_url },
+        }));
+        self.state.selected_resources = None;
+        self.state.is_loading = true;
+        self.state.is_fetching_streams = false;
+        self.state.stream_error = None;
+        self.state.resource_list_state.select(None);
+        self.state.language_list_state.select(Some(0));
+        self.state.season_list_state.select(Some(0));
+        self.state.episode_list_state.select(Some(0));
+        self.state.language_chosen = false;
+        self.state.available_seasons.clear();
+        if let Some(cached) = self
+            .state
+            .image_cache
+            .get(&subject_id)
+            .or_else(|| self.state.search_posters.get(&subject_id))
+        {
+            self.state.poster_image = Some((**cached).clone());
+        } else {
+            self.state.poster_image = None;
+        }
+        self.state
+            .set_status(format!("Loading details for {title}..."), 150);
+
+        self.action_sender
+            .send(Action::FetchDetails(subject_id, false))
+            .ok();
+    }
+
+    fn remove_continue_watching(&mut self) {
+        let Some(index) = self.state.continue_watching_landing_state.selected() else {
+            return;
+        };
+        let Some(item) = self
+            .state
+            .continue_watching_items()
+            .get(index)
+            .map(|item| (*item).clone())
+        else {
+            return;
+        };
+        let title = item.title.clone();
+        self.state
+            .history
+            .remove(&item.provider, &item.subject_id, item.season, item.episode);
+
+        let remaining = self.state.continue_watching_items().len();
+        if remaining == 0 {
+            self.state.continue_watching_focus = false;
+            self.state.continue_watching_landing_state.select(None);
+        } else {
+            self.state
+                .continue_watching_landing_state
+                .select(Some(index.min(remaining - 1)));
+        }
+
+        self.state.notify(
+            crate::tui::overlay::NotificationKind::Info,
+            "Continue Watching",
+            format!("Removed \"{title}\" from Continue Watching."),
+        );
+    }
 }
 
 impl App {
@@ -385,6 +476,16 @@ impl App {
                     self.state.player_picker_subtitle = None;
                     self.state.player_picker_playback = None;
                     self.state.player_picker_state.select(None);
+                    return None;
+                }
+                if self.state.similar_titles_popup {
+                    self.state.similar_titles_popup = false;
+                    self.state.similar_titles_list_state.select(None);
+                    return None;
+                }
+                if self.state.opensubtitles_popup {
+                    self.state.opensubtitles_popup = false;
+                    self.state.opensubtitles_list_state.select(None);
                     return None;
                 }
                 if self.state.subtitle_popup || self.state.is_download_subtitle_popup {
@@ -400,9 +501,36 @@ impl App {
                     self.state.show_help = false;
                     return None;
                 }
+                if self.state.show_stats {
+                    self.state.show_stats = false;
+                    return None;
+                }
+                if self.state.show_logs {
+                    self.state.show_logs = false;
+                    return None;
+                }
+                if self.state.show_settings {
+                    self.state.show_settings = false;
+                    return None;
+                }
                 if self.state.show_browse_popup {
                     self.state.show_browse_popup = false;
                     self.state.browse_list_state.select(None);
+                    return None;
+                }
+                if self.state.favorites_focus {
+                    self.state.favorites_focus = false;
+                    self.state.favorites_landing_state.select(None);
+                    return None;
+                }
+                if self.state.continue_watching_focus {
+                    self.state.continue_watching_focus = false;
+                    self.state.continue_watching_landing_state.select(None);
+                    return None;
+                }
+                if self.state.top_movies_focus {
+                    self.state.top_movies_focus = false;
+                    self.state.top_movies_landing_state.select(None);
                     return None;
                 }
                 match self.state.active_screen {
@@ -415,19 +543,15 @@ impl App {
                         self.state.active_preview_request =
                             self.state.active_preview_request.wrapping_add(1);
                         self.state.search_poster_protocols.clear();
-                        self.state.search_results.clear();
-                        self.state.active_browse_preset = None;
-                        self.state.active_addon_catalog = None;
-                        self.state.browse_metrics.clear();
-                        self.state.search_error = None;
-                        self.state.search_query.clear();
-                        self.state.search_suggestions.clear();
-                        self.state.suggest_index = None;
-                        self.state.search_preview = None;
-                        self.state.preview_loading = false;
-                        self.state.poster_image = None;
-                        self.state.poster_protocol = None;
-                        self.state.search_list_state.select(None);
+                        // Routes through the same reset used elsewhere (e.g.
+                        // opening Favorites) so a homepage/category browse
+                        // (MovieBox curated categories, 4KHDHub genres or Top
+                        // Rated) can't leave `is_homepage_mode` or
+                        // `active_homepage_category` stuck set, which would
+                        // otherwise strand the screen on a stale "No items
+                        // found" view instead of returning to the landing
+                        // cards.
+                        self.state.clear_search_state();
                         self.state.set_status("Search cleared.".to_string(), 150);
                     }
                     Screen::Details => {
@@ -441,14 +565,12 @@ impl App {
                         self.state.active_resource_request =
                             self.state.active_resource_request.wrapping_add(1);
                         self.state.stream_pool.clear();
-                        self.state.pending_episode_fetch = None;
-                        self.state.selected_details = None;
-                        self.state.selected_resources = None;
-                        self.state.active_subject_id = None;
-                        self.state.available_seasons.clear();
-                        self.state.available_episode_numbers.clear();
-                        self.state.is_fetching_streams = false;
-                        self.state.stream_error = None;
+                        // Routes through the canonical reset (also clears
+                        // pending_autoplay_resource_index) so a stale index
+                        // can't fire an unwanted autoplay if the user backs
+                        // out mid-fetch and later opens an unrelated title
+                        // whose episode streams happen to resolve after.
+                        self.state.clear_details_state();
                         self.state.poster_image = None;
                         self.state.poster_protocol = None;
                         self.state.active_screen = Screen::Home;
@@ -490,6 +612,14 @@ impl App {
                 }
             }
 
+            Action::OpenContinueWatching(index) => {
+                self.open_continue_watching(index);
+            }
+
+            Action::RemoveContinueWatching => {
+                self.remove_continue_watching();
+            }
+
             Action::MoveUp => {
                 if self.state.player_picker_popup {
                     let i = match self.state.player_picker_state.selected() {
@@ -510,9 +640,78 @@ impl App {
                         self.state.subtitle_list_state.select(Some(current - 1));
                     }
                     return None;
+                } else if self.state.similar_titles_popup {
+                    let len = self.state.similar_titles.len();
+                    if len > 0 {
+                        let current = self.state.similar_titles_list_state.selected().unwrap_or(0);
+                        let next = if current == 0 { len - 1 } else { current - 1 };
+                        self.state.similar_titles_list_state.select(Some(next));
+                    }
+                    return None;
+                } else if self.state.opensubtitles_popup {
+                    let len = self.state.opensubtitles_results.len();
+                    if len > 0 {
+                        let current = self.state.opensubtitles_list_state.selected().unwrap_or(0);
+                        let next = if current == 0 { len - 1 } else { current - 1 };
+                        self.state.opensubtitles_list_state.select(Some(next));
+                    }
+                    return None;
                 }
                 match self.state.active_screen {
                     Screen::Home => {
+                        if self.state.top_movies_focus {
+                            let current =
+                                self.state.top_movies_landing_state.selected().unwrap_or(0);
+                            if current > 0 {
+                                self.state
+                                    .top_movies_landing_state
+                                    .select(Some(current - 1));
+                            } else if self.state.favorites_landing_visible() {
+                                self.state.top_movies_focus = false;
+                                let last =
+                                    self.state.favorites_landing_items().len().saturating_sub(1);
+                                self.state.favorites_focus = true;
+                                self.state.favorites_landing_state.select(Some(last));
+                            } else if self.state.continue_watching_visible() {
+                                self.state.top_movies_focus = false;
+                                let last =
+                                    self.state.continue_watching_items().len().saturating_sub(1);
+                                self.state.continue_watching_focus = true;
+                                self.state
+                                    .continue_watching_landing_state
+                                    .select(Some(last));
+                            }
+                            return None;
+                        }
+                        if self.state.continue_watching_focus {
+                            let current = self
+                                .state
+                                .continue_watching_landing_state
+                                .selected()
+                                .unwrap_or(0);
+                            if current > 0 {
+                                self.state
+                                    .continue_watching_landing_state
+                                    .select(Some(current - 1));
+                            }
+                            return None;
+                        }
+                        if self.state.favorites_focus {
+                            let current =
+                                self.state.favorites_landing_state.selected().unwrap_or(0);
+                            if current > 0 {
+                                self.state.favorites_landing_state.select(Some(current - 1));
+                            } else if self.state.continue_watching_visible() {
+                                self.state.favorites_focus = false;
+                                let last =
+                                    self.state.continue_watching_items().len().saturating_sub(1);
+                                self.state.continue_watching_focus = true;
+                                self.state
+                                    .continue_watching_landing_state
+                                    .select(Some(last));
+                            }
+                            return None;
+                        }
                         let current = self.state.search_list_state.selected().unwrap_or(0);
                         if current > 0 {
                             self.state.search_list_state.select(Some(current - 1));
@@ -584,9 +783,88 @@ impl App {
                         self.state.subtitle_list_state.select(Some(current + 1));
                     }
                     return None;
+                } else if self.state.similar_titles_popup {
+                    let len = self.state.similar_titles.len();
+                    if len > 0 {
+                        let current = self.state.similar_titles_list_state.selected().unwrap_or(0);
+                        let next = if current + 1 >= len { 0 } else { current + 1 };
+                        self.state.similar_titles_list_state.select(Some(next));
+                    }
+                    return None;
+                } else if self.state.opensubtitles_popup {
+                    let len = self.state.opensubtitles_results.len();
+                    if len > 0 {
+                        let current = self.state.opensubtitles_list_state.selected().unwrap_or(0);
+                        let next = if current + 1 >= len { 0 } else { current + 1 };
+                        self.state.opensubtitles_list_state.select(Some(next));
+                    }
+                    return None;
                 }
                 match self.state.active_screen {
                     Screen::Home => {
+                        if self.state.continue_watching_focus {
+                            let total = self.state.continue_watching_items().len();
+                            let current = self
+                                .state
+                                .continue_watching_landing_state
+                                .selected()
+                                .unwrap_or(0);
+                            if current + 1 < total {
+                                self.state
+                                    .continue_watching_landing_state
+                                    .select(Some(current + 1));
+                            } else if self.state.favorites_landing_visible() {
+                                self.state.continue_watching_focus = false;
+                                self.state.favorites_focus = true;
+                                self.state.favorites_landing_state.select(Some(0));
+                            } else if self.state.top_movies_landing_visible() {
+                                self.state.continue_watching_focus = false;
+                                self.state.top_movies_focus = true;
+                                self.state.top_movies_landing_state.select(Some(0));
+                            }
+                            return None;
+                        }
+                        if self.state.favorites_focus {
+                            let total = self.state.favorites_landing_items().len();
+                            let current =
+                                self.state.favorites_landing_state.selected().unwrap_or(0);
+                            if current + 1 < total {
+                                self.state.favorites_landing_state.select(Some(current + 1));
+                            } else if self.state.top_movies_landing_visible() {
+                                self.state.favorites_focus = false;
+                                self.state.top_movies_focus = true;
+                                self.state.top_movies_landing_state.select(Some(0));
+                            }
+                            return None;
+                        }
+                        if self.state.top_movies_focus {
+                            let total = self.state.top_movies_landing_items().len();
+                            let current =
+                                self.state.top_movies_landing_state.selected().unwrap_or(0);
+                            if current + 1 < total {
+                                self.state
+                                    .top_movies_landing_state
+                                    .select(Some(current + 1));
+                            }
+                            return None;
+                        }
+                        if self.state.search_results.is_empty()
+                            && self.state.search_query.trim().is_empty()
+                        {
+                            if self.state.continue_watching_visible() {
+                                self.state.continue_watching_focus = true;
+                                self.state.continue_watching_landing_state.select(Some(0));
+                                return None;
+                            } else if self.state.favorites_landing_visible() {
+                                self.state.favorites_focus = true;
+                                self.state.favorites_landing_state.select(Some(0));
+                                return None;
+                            } else if self.state.top_movies_landing_visible() {
+                                self.state.top_movies_focus = true;
+                                self.state.top_movies_landing_state.select(Some(0));
+                                return None;
+                            }
+                        }
                         let current = self.state.search_list_state.selected().unwrap_or(0);
                         if current + 1 < self.state.search_results.len() {
                             self.state.search_list_state.select(Some(current + 1));
@@ -731,6 +1009,27 @@ impl App {
                     }
                     return None;
                 }
+                if self.state.similar_titles_popup {
+                    self.state.similar_titles_popup = false;
+                    let idx = self.state.similar_titles_list_state.selected().unwrap_or(0);
+                    if let Some(matched) = self.state.similar_titles.get(idx).cloned() {
+                        self.state.similar_titles_list_state.select(None);
+                        self.action_sender
+                            .send(Action::Search {
+                                query: matched.title,
+                                force_refresh: true,
+                            })
+                            .ok();
+                    }
+                    return None;
+                }
+                if self.state.opensubtitles_popup {
+                    self.state.opensubtitles_popup = false;
+                    let idx = self.state.opensubtitles_list_state.selected().unwrap_or(0);
+                    self.state.opensubtitles_list_state.select(None);
+                    self.resolve_opensubtitles_selection(idx);
+                    return None;
+                }
                 if self.state.subtitle_popup {
                     self.state.subtitle_popup = false;
                     let idx = self.state.subtitle_list_state.selected().unwrap_or(0);
@@ -765,6 +1064,26 @@ impl App {
                     self.action_sender
                         .send(Action::DownloadStream(sub_url_final))
                         .ok();
+                    return None;
+                }
+                if self.state.favorites_focus {
+                    if let Some(idx) = self.state.favorites_landing_state.selected() {
+                        self.action_sender.send(Action::OpenFavorite(idx)).ok();
+                    }
+                    return None;
+                }
+                if self.state.continue_watching_focus {
+                    if let Some(idx) = self.state.continue_watching_landing_state.selected() {
+                        self.action_sender
+                            .send(Action::OpenContinueWatching(idx))
+                            .ok();
+                    }
+                    return None;
+                }
+                if self.state.top_movies_focus {
+                    if let Some(idx) = self.state.top_movies_landing_state.selected() {
+                        self.action_sender.send(Action::OpenTopMovie(idx)).ok();
+                    }
                     return None;
                 }
                 if self.state.active_screen == Screen::Home {
@@ -835,5 +1154,54 @@ impl App {
             _ => return None,
         }
         None
+    }
+}
+
+/// `current_index` is the resource-list index that just failed (player
+/// crash within the startup window, or a download that exhausted its own
+/// same-URL retries). Returns the next index to try, or `None` if the
+/// feature is off, the caller's snapshot no longer matches what's on screen
+/// (a stale attempt from a title the user has since navigated away from),
+/// or there's nothing left in the list.
+pub(super) fn should_retry_next_resource(
+    enabled: bool,
+    current_index: usize,
+    total_resources: usize,
+    matches_current_context: bool,
+) -> Option<usize> {
+    if !enabled || !matches_current_context {
+        return None;
+    }
+    let next_index = current_index + 1;
+    (next_index < total_resources).then_some(next_index)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_should_retry_next_resource_disabled_toggle() {
+        assert_eq!(should_retry_next_resource(false, 0, 3, true), None);
+    }
+
+    #[test]
+    fn test_should_retry_next_resource_last_resource_already_tried() {
+        assert_eq!(should_retry_next_resource(true, 2, 3, true), None);
+    }
+
+    #[test]
+    fn test_should_retry_next_resource_stale_context() {
+        assert_eq!(should_retry_next_resource(true, 0, 3, false), None);
+    }
+
+    #[test]
+    fn test_should_retry_next_resource_happy_path() {
+        assert_eq!(should_retry_next_resource(true, 0, 3, true), Some(1));
+    }
+
+    #[test]
+    fn test_should_retry_next_resource_no_resources_left() {
+        assert_eq!(should_retry_next_resource(true, 0, 0, true), None);
     }
 }

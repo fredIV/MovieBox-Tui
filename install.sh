@@ -3,7 +3,7 @@ set -euo pipefail
 
 APP_NAME="MovieBox-Tui"
 BIN_NAME="moviebox-tui"
-REPO="mesamirh/MovieBox-Tui"
+REPO="fredIV/MovieBox-Tui"
 DEFAULT_INSTALL_DIR="$HOME/.local/bin"
 
 VERSION=""
@@ -52,7 +52,7 @@ while [ $# -gt 0 ]; do
 MovieBox-TUI Installer
 
 USAGE:
-    curl -fsSL https://raw.githubusercontent.com/mesamirh/MovieBox-Tui/main/install.sh | bash [OPTIONS]
+    curl -fsSL https://raw.githubusercontent.com/fredIV/MovieBox-Tui/dev/install.sh | bash [OPTIONS]
     ./install.sh [OPTIONS]
 
 OPTIONS:

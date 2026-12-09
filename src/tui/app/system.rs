@@ -125,8 +125,7 @@ impl App {
                         self.state.player_picker_popup = false;
                         self.state.subtitle_popup = false;
                         self.state.is_download_subtitle_popup = false;
-                        self.state.show_season_download_confirm = false;
-                        self.state.show_episode_download_confirm = false;
+                        self.state.download_prompt = None;
                     }
                 }
             }
@@ -300,11 +299,14 @@ impl App {
                         format!("Command /browse is available in Streaming Mode ({ctrl_s}) or Addon Mode ({ctrl_a})."),
                     );
                 } else if current_mode == crate::tui::state::AppMode::Streaming
-                    && self.state.active_provider
-                        != crate::providers::models::ProviderKind::MovieBox
+                    && !matches!(
+                        self.state.active_provider,
+                        crate::providers::models::ProviderKind::MovieBox
+                            | crate::providers::models::ProviderKind::FourKHdHub
+                    )
                 {
                     self.state.set_status(
-                        "Browse is available only with the MovieBox provider.".to_string(),
+                        "Browse is available with the MovieBox or 4KHDHub provider.".to_string(),
                         180,
                     );
                 } else {

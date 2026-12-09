@@ -18,6 +18,10 @@ pub struct Config {
     pub addons_enabled: bool,
     pub default_player: Option<String>,
     pub download_dir: Option<String>,
+    pub autoplay_next_episode: bool,
+    pub last_episode_check: u64,
+    pub auto_retry_failed_source: bool,
+    pub unified_search_enabled: bool,
 }
 
 impl Default for Config {
@@ -34,21 +38,42 @@ impl Default for Config {
             addons_enabled: false,
             default_player: None,
             download_dir: None,
+            autoplay_next_episode: true,
+            last_episode_check: 0,
+            auto_retry_failed_source: true,
+            unified_search_enabled: false,
         }
     }
 }
 
 pub const APP_NAME: &str = "moviebox-tui";
 
+/// Test-only escape hatch: several tests exercise `HistoryManager`/
+/// `FavoritesManager`/`Config` save paths directly, which write to whatever
+/// these functions return with no other isolation. Without this override
+/// those saves land on the real, shared config/data directories — on a
+/// machine where the app is also installed for actual use, that silently
+/// overwrites real user data with test fixtures. Set `MOVIEBOX_CONFIG_DIR`
+/// / `MOVIEBOX_DATA_DIR` to a throwaway directory before running `cargo
+/// test` to avoid this; production behavior (unset) is unchanged.
 pub fn config_dir() -> Option<PathBuf> {
+    if let Ok(dir) = std::env::var("MOVIEBOX_CONFIG_DIR") {
+        return Some(PathBuf::from(dir));
+    }
     dirs::config_dir().map(|dir| dir.join(APP_NAME))
 }
 
 pub fn data_dir() -> Option<PathBuf> {
+    if let Ok(dir) = std::env::var("MOVIEBOX_DATA_DIR") {
+        return Some(PathBuf::from(dir));
+    }
     dirs::data_dir().map(|dir| dir.join(APP_NAME))
 }
 
 pub fn cache_dir() -> PathBuf {
+    if let Ok(dir) = std::env::var("MOVIEBOX_CACHE_DIR") {
+        return PathBuf::from(dir);
+    }
     dirs::cache_dir()
         .map(|dir| dir.join(APP_NAME))
         .unwrap_or_else(|| std::env::temp_dir().join(APP_NAME))
@@ -82,6 +107,18 @@ pub fn tv_path() -> Option<PathBuf> {
 
 pub fn history_path() -> Option<PathBuf> {
     data_dir().map(|dir| dir.join("history.json"))
+}
+
+pub fn favorites_path() -> Option<PathBuf> {
+    data_dir().map(|dir| dir.join("favorites.json"))
+}
+
+pub fn watchlist_path() -> Option<PathBuf> {
+    data_dir().map(|dir| dir.join("watchlist.json"))
+}
+
+pub fn episode_watch_path() -> Option<PathBuf> {
+    data_dir().map(|dir| dir.join("episode_watch.json"))
 }
 
 pub fn load() -> Config {
@@ -135,5 +172,30 @@ pub fn save_addons(addons: &[InstalledAddon]) {
     };
     if let Err(error) = crate::cache::atomic_write_file(&path, json.as_bytes()) {
         log::warn!("failed to write addons config: {error}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_config_missing_fields_default_to_true_not_bool_default() {
+        // An existing user's config.json predating a new bool field must not
+        // silently flip that setting off just because the key is absent.
+        // `#[serde(default)]` at the container level pulls missing fields
+        // from `Config::default()`, not from `bool::default()` (false).
+        let old_config_json = r#"{
+            "active_mode": "streaming",
+            "active_provider": "moviebox"
+        }"#;
+        let parsed: Config = serde_json::from_str(old_config_json).unwrap();
+        assert!(parsed.auto_update);
+        assert!(parsed.streaming_enabled);
+        assert!(parsed.tv_enabled);
+        assert!(parsed.autoplay_next_episode);
+        assert_eq!(parsed.last_episode_check, 0);
+        assert!(parsed.auto_retry_failed_source);
+        assert!(!parsed.unified_search_enabled);
     }
 }

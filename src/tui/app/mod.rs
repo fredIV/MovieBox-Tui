@@ -4,7 +4,9 @@ use crate::providers::models::RequestContext;
 use crate::tui::{action::Action, state::AppState, theme::Theme};
 
 mod addons;
+mod backup;
 mod download;
+mod favorites;
 mod keyboard;
 mod mouse;
 mod navigation;
@@ -13,8 +15,11 @@ mod playback;
 mod requests;
 mod run;
 mod search;
+mod shelves;
+mod subtitle_search;
 mod system;
 mod tv;
+mod unified_search;
 
 pub struct App {
     state: AppState,
@@ -37,7 +42,11 @@ impl App {
 
         let config = crate::tui::config::load();
         state.auto_update = config.auto_update;
+        state.autoplay_next_episode = config.autoplay_next_episode;
+        state.auto_retry_failed_source = config.auto_retry_failed_source;
+        state.unified_search_enabled = config.unified_search_enabled;
         state.last_update_check = config.last_update_check;
+        state.last_episode_check = config.last_episode_check;
         state.bdix_enabled = config.bdix_enabled;
         state.streaming_enabled = config.streaming_enabled;
         state.tv_enabled = config.tv_enabled;
@@ -93,6 +102,8 @@ impl App {
         if service.fourk_client.is_none() {
             log::warn!("4KHDHub client unavailable; provider will be disabled");
         }
+        state.tmdb_available = service.tmdb_client.is_some();
+        state.opensubtitles_available = service.opensubtitles_client.is_some();
 
         let mut app = Self {
             theme,
@@ -141,7 +152,11 @@ impl App {
         };
         let config = crate::tui::config::Config {
             auto_update: self.state.auto_update,
+            autoplay_next_episode: self.state.autoplay_next_episode,
+            auto_retry_failed_source: self.state.auto_retry_failed_source,
+            unified_search_enabled: self.state.unified_search_enabled,
             last_update_check: self.state.last_update_check,
+            last_episode_check: self.state.last_episode_check,
             active_mode: active_mode.to_string(),
             active_provider: self.state.active_provider,
             active_theme: self.state.active_theme_kind.clone(),
@@ -279,6 +294,14 @@ impl App {
             }
             AddonManagerRow::AddUrl => {
                 self.action_sender.send(Action::AddonInputToggle(true)).ok();
+            }
+            AddonManagerRow::Curated(index) => {
+                if let Some((_, url)) = crate::providers::addons::models::CURATED_ADDONS.get(index)
+                {
+                    self.action_sender
+                        .send(Action::AddonAddManifest(url.to_string()))
+                        .ok();
+                }
             }
             AddonManagerRow::Header(_) => {}
         }

@@ -1,3 +1,8 @@
+// Each test binary uses only part of these helpers.
+#![allow(dead_code)]
+
+pub mod server;
+
 use moviebox_tui::history::WatchHistoryItem;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};

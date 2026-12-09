@@ -1,7 +1,6 @@
 use super::App;
 use crate::tui::{
     action::Action,
-    overlay::NotificationKind,
     state::{BrowsePreset, DetailsPane, InputMode, Screen},
 };
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
@@ -22,6 +21,11 @@ impl App {
     }
 
     fn handle_overlay_mouse(&mut self, col: u16, row: u16, area: Rect) -> bool {
+        // The "save to" prompt is keyboard-only; clicks must not reach what's behind it.
+        if self.state.download_prompt.is_some() {
+            return true;
+        }
+
         if self.state.show_theme_popup {
             let items = crate::tui::theme::AVAILABLE_THEMES;
             match hit_test_centered_picker(area, col, row, 40, items.len(), 30, 60) {
@@ -48,13 +52,17 @@ impl App {
 
         if self.state.show_browse_popup {
             let is_addon = self.state.mode() == crate::tui::state::AppMode::Addon;
+            let is_fourkhdhub =
+                self.state.active_provider == crate::providers::models::ProviderKind::FourKHdHub;
             let total_count = if is_addon {
                 crate::providers::addons::models::curated_catalog_presets(
                     &self.state.installed_addons,
                 )
                 .len()
+            } else if is_fourkhdhub {
+                2 + crate::providers::fourkhdhub::GENRE_CATEGORIES.len()
             } else {
-                BrowsePreset::ALL.len()
+                BrowsePreset::ALL.len() + self.state.homepage_categories.len()
             };
             match hit_test_centered_picker(area, col, row, 40, total_count, 30, 60) {
                 Some(Some(clicked_idx)) => {
@@ -70,8 +78,33 @@ impl App {
                                 .send(Action::SelectAddonCatalog(target))
                                 .ok();
                         }
+                    } else if is_fourkhdhub {
+                        if clicked_idx == 0 {
+                            self.action_sender
+                                .send(Action::SelectFourKHdHubTrending)
+                                .ok();
+                        } else if clicked_idx == 1 {
+                            self.action_sender
+                                .send(Action::SelectFourKHdHubTopRated)
+                                .ok();
+                        } else if let Some((_, slug)) =
+                            crate::providers::fourkhdhub::GENRE_CATEGORIES.get(clicked_idx - 2)
+                        {
+                            self.action_sender
+                                .send(Action::SelectFourKHdHubCategory(slug.to_string()))
+                                .ok();
+                        }
                     } else if let Some(preset) = BrowsePreset::ALL.get(clicked_idx).copied() {
                         self.action_sender.send(Action::SelectBrowse(preset)).ok();
+                    } else if let Some(category) = self
+                        .state
+                        .homepage_categories
+                        .get(clicked_idx - BrowsePreset::ALL.len())
+                        .cloned()
+                    {
+                        self.action_sender
+                            .send(Action::SelectHomepageCategory(category))
+                            .ok();
                     }
                 }
                 Some(None) => {}
@@ -88,6 +121,21 @@ impl App {
             return true;
         }
 
+        if self.state.show_stats {
+            self.state.show_stats = false;
+            return true;
+        }
+
+        if self.state.show_logs {
+            self.state.show_logs = false;
+            return true;
+        }
+
+        if self.state.show_settings {
+            self.state.show_settings = false;
+            return true;
+        }
+
         if let Some((ver, notes)) = &self.state.update_available {
             let layout = crate::tui::overlay::update_modal_layout(area, notes);
             if layout
@@ -99,7 +147,7 @@ impl App {
                         self.action_sender.send(Action::StartSelfUpdate).ok();
                     } else if col < layout.open_btn_end_x {
                         let url =
-                            format!("https://github.com/mesamirh/MovieBox-Tui/releases/tag/v{ver}");
+                            format!("https://github.com/fredIV/MovieBox-Tui/releases/tag/v{ver}");
                         let _ = open::that(&url);
                     }
                     self.state.update_available = None;
@@ -141,38 +189,46 @@ impl App {
             return true;
         }
 
-        if self.state.show_season_download_confirm {
-            let popup = crate::tui::overlay::centered(area, 40, 6, 36, 64);
-            if popup.contains(ratatui::layout::Position::new(col, row)) {
-                let action_y = popup.y + 3;
-                if row == action_y {
-                    let mid_x = popup.x + popup.width / 2;
-                    if col < mid_x {
-                        self.action_sender.send(Action::ConfirmDownloadSeason).ok();
-                    } else {
-                        self.state.show_season_download_confirm = false;
-                    }
-                }
+        if self.state.similar_titles_popup {
+            let count = if self.state.is_loading_similar_titles {
+                1
             } else {
-                self.state.show_season_download_confirm = false;
+                self.state.similar_titles.len().min(8)
+            };
+            match hit_test_centered_picker(area, col, row, 44, count, 36, 60) {
+                Some(Some(clicked_idx)) if !self.state.is_loading_similar_titles => {
+                    self.state
+                        .similar_titles_list_state
+                        .select(Some(clicked_idx));
+                    self.action_sender.send(Action::Submit).ok();
+                }
+                Some(_) => {}
+                None => {
+                    self.state.similar_titles_popup = false;
+                    self.state.similar_titles_list_state.select(None);
+                }
             }
             return true;
         }
 
-        if self.state.show_episode_download_confirm {
-            let popup = crate::tui::overlay::centered(area, 40, 6, 36, 64);
-            if popup.contains(ratatui::layout::Position::new(col, row)) {
-                let action_y = popup.y + 3;
-                if row == action_y {
-                    let mid_x = popup.x + popup.width / 2;
-                    if col < mid_x {
-                        self.action_sender.send(Action::ConfirmDownloadEpisode).ok();
-                    } else {
-                        self.state.show_episode_download_confirm = false;
-                    }
-                }
+        if self.state.opensubtitles_popup {
+            let count = if self.state.is_loading_opensubtitles {
+                1
             } else {
-                self.state.show_episode_download_confirm = false;
+                self.state.opensubtitles_results.len().min(8)
+            };
+            match hit_test_centered_picker(area, col, row, 44, count, 40, 60) {
+                Some(Some(clicked_idx)) if !self.state.is_loading_opensubtitles => {
+                    self.state
+                        .opensubtitles_list_state
+                        .select(Some(clicked_idx));
+                    self.action_sender.send(Action::Submit).ok();
+                }
+                Some(_) => {}
+                None => {
+                    self.state.opensubtitles_popup = false;
+                    self.state.opensubtitles_list_state.select(None);
+                }
             }
             return true;
         }
@@ -295,19 +351,65 @@ impl App {
                     Constraint::Length(1),
                     Constraint::Length(3),
                     Constraint::Length(1),
+                    Constraint::Length(1),
                     Constraint::Min(0),
                     Constraint::Length(1),
                     Constraint::Length(1),
                 ])
                 .split(area);
 
-            if row == vertical_chunks[6].y {
+            if row == vertical_chunks[7].y {
                 self.handle_home_mode_click(col, area.width);
                 return None;
             }
-            if row == vertical_chunks[7].y {
+            if row == vertical_chunks[8].y {
                 self.handle_home_util_click(col, area.width);
                 return None;
+            }
+            if self.state.continue_watching_visible()
+                || self.state.favorites_landing_visible()
+                || self.state.top_movies_landing_visible()
+            {
+                let landing_area = vertical_chunks[6];
+                let mut y = landing_area.y;
+                if self.state.continue_watching_visible() {
+                    let sub_area = Rect {
+                        y,
+                        height: landing_area.height.saturating_sub(y - landing_area.y),
+                        ..landing_area
+                    };
+                    let used = self.continue_watching_landing_height(sub_area);
+                    if self.handle_continue_watching_landing_click(col, row, sub_area) {
+                        return None;
+                    }
+                    if used > 0 {
+                        y += used + 1;
+                    }
+                }
+                if self.state.favorites_landing_visible() {
+                    let sub_area = Rect {
+                        y,
+                        height: landing_area.height.saturating_sub(y - landing_area.y),
+                        ..landing_area
+                    };
+                    let used = self.favorites_landing_height(sub_area);
+                    if self.handle_favorites_landing_click(col, row, sub_area) {
+                        return None;
+                    }
+                    if used > 0 {
+                        y += used + 1;
+                    }
+                }
+                if self.state.top_movies_landing_visible() {
+                    let sub_area = Rect {
+                        y,
+                        height: landing_area.height.saturating_sub(y - landing_area.y),
+                        ..landing_area
+                    };
+                    if self.handle_top_movies_landing_click(col, row, sub_area) {
+                        return None;
+                    }
+                }
             }
 
             centered_width_rect(vertical_chunks[4], search_width)
@@ -357,6 +459,10 @@ impl App {
 
         if row >= search_bar_area.y && row < search_bar_area.y + search_bar_area.height {
             self.state.input_mode = InputMode::Editing;
+            self.state.favorites_focus = false;
+            self.state.favorites_landing_state.select(None);
+            self.state.continue_watching_focus = false;
+            self.state.continue_watching_landing_state.select(None);
             return None;
         }
 
@@ -395,6 +501,167 @@ impl App {
         }
 
         None
+    }
+
+    /// Mirrors the layout math in
+    /// `screens::home::render_continue_watching_landing` so the Favorites
+    /// card below it gets stacked at the right `y`, without depending on
+    /// whether the click landed inside this card.
+    fn continue_watching_landing_height(&self, area: Rect) -> u16 {
+        let row_count = self.state.continue_watching_items().len() as u16;
+        if row_count == 0 || area.height < 2 || area.width < 20 {
+            return 0;
+        }
+        let total_in_progress = self
+            .state
+            .history
+            .recent
+            .iter()
+            .filter(|item| item.is_in_progress())
+            .count();
+        let overflow = total_in_progress.saturating_sub(row_count as usize);
+        landing_card_content_height(row_count, overflow > 0, area)
+    }
+
+    /// Mirrors the layout math in
+    /// `screens::home::render_continue_watching_landing` so hitboxes stay in
+    /// sync with what's drawn. Returns `true` if the click landed inside the
+    /// card (handled either way).
+    fn handle_continue_watching_landing_click(&mut self, col: u16, row: u16, area: Rect) -> bool {
+        let row_count = self.state.continue_watching_items().len() as u16;
+        if row_count == 0 || area.height < 2 || area.width < 20 {
+            return false;
+        }
+        let total_in_progress = self
+            .state
+            .history
+            .recent
+            .iter()
+            .filter(|item| item.is_in_progress())
+            .count();
+        let overflow = total_in_progress.saturating_sub(row_count as usize);
+
+        match classify_landing_card_click(col, row, area, row_count, overflow > 0) {
+            None => return false,
+            Some(LandingCardHit::Header) => {}
+            Some(LandingCardHit::Item(idx)) => {
+                let prev_selected = if self.state.continue_watching_focus {
+                    self.state.continue_watching_landing_state.selected()
+                } else {
+                    None
+                };
+                self.state.favorites_focus = false;
+                self.state.top_movies_focus = false;
+                self.state.continue_watching_focus = true;
+                self.state.continue_watching_landing_state.select(Some(idx));
+                if prev_selected == Some(idx) {
+                    self.action_sender
+                        .send(Action::OpenContinueWatching(idx))
+                        .ok();
+                }
+            }
+            Some(LandingCardHit::Overflow) => {
+                self.action_sender
+                    .send(Action::Search {
+                        query: "/history".to_string(),
+                        force_refresh: false,
+                    })
+                    .ok();
+            }
+        }
+        true
+    }
+
+    /// Mirrors the layout math in `screens::home::render_favorites_landing`
+    /// so the Top Movies card below it gets stacked at the right `y`.
+    fn favorites_landing_height(&self, area: Rect) -> u16 {
+        let row_count = self.state.favorites_landing_items().len() as u16;
+        if row_count == 0 || area.height < 2 || area.width < 20 {
+            return 0;
+        }
+        let overflow = self
+            .state
+            .favorites
+            .items
+            .len()
+            .saturating_sub(row_count as usize);
+        landing_card_content_height(row_count, overflow > 0, area)
+    }
+
+    fn handle_favorites_landing_click(&mut self, col: u16, row: u16, area: Rect) -> bool {
+        let row_count = self.state.favorites_landing_items().len() as u16;
+        if row_count == 0 || area.height < 2 || area.width < 20 {
+            return false;
+        }
+        let overflow = self
+            .state
+            .favorites
+            .items
+            .len()
+            .saturating_sub(row_count as usize);
+
+        match classify_landing_card_click(col, row, area, row_count, overflow > 0) {
+            None => return false,
+            Some(LandingCardHit::Header) => {}
+            Some(LandingCardHit::Item(idx)) => {
+                let prev_selected = if self.state.favorites_focus {
+                    self.state.favorites_landing_state.selected()
+                } else {
+                    None
+                };
+                self.state.continue_watching_focus = false;
+                self.state.top_movies_focus = false;
+                self.state.favorites_focus = true;
+                self.state.favorites_landing_state.select(Some(idx));
+                if prev_selected == Some(idx) {
+                    self.action_sender.send(Action::OpenFavorite(idx)).ok();
+                }
+            }
+            Some(LandingCardHit::Overflow) => {
+                self.action_sender.send(Action::ShowFavorites).ok();
+            }
+        }
+        true
+    }
+
+    /// Mirrors the layout math in `screens::home::render_top_movies_landing`
+    /// so hitboxes stay in sync with what's drawn. Returns `true` if the
+    /// click landed inside the Top Movies card.
+    fn handle_top_movies_landing_click(&mut self, col: u16, row: u16, area: Rect) -> bool {
+        let row_count = self.state.top_movies_landing_items().len() as u16;
+        if row_count == 0 || area.height < 2 || area.width < 20 {
+            return false;
+        }
+        let overflow = self
+            .state
+            .top_movies
+            .len()
+            .saturating_sub(row_count as usize);
+
+        match classify_landing_card_click(col, row, area, row_count, overflow > 0) {
+            None => return false,
+            Some(LandingCardHit::Header) => {}
+            Some(LandingCardHit::Item(idx)) => {
+                let prev_selected = if self.state.top_movies_focus {
+                    self.state.top_movies_landing_state.selected()
+                } else {
+                    None
+                };
+                self.state.favorites_focus = false;
+                self.state.continue_watching_focus = false;
+                self.state.top_movies_focus = true;
+                self.state.top_movies_landing_state.select(Some(idx));
+                if prev_selected == Some(idx) {
+                    self.action_sender.send(Action::OpenTopMovie(idx)).ok();
+                }
+            }
+            Some(LandingCardHit::Overflow) => {
+                self.action_sender
+                    .send(Action::SelectHomepageCategory("Top Movies".to_string()))
+                    .ok();
+            }
+        }
+        true
     }
 
     fn handle_home_mode_click(&mut self, col: u16, width: u16) {
@@ -711,13 +978,7 @@ impl App {
                 self.state.resource_list_state.select(Some(target_idx));
 
                 if prev_selected == Some(target_idx) {
-                    if self.state.is_playing {
-                        self.state.notify(
-                            NotificationKind::Warning,
-                            "Playback already active",
-                            "Stop the current player before starting another.",
-                        );
-                    } else if !self.state.is_resolving_playback
+                    if !self.state.is_resolving_playback
                         && self.state.last_playback_launch.elapsed().as_millis() >= 500
                     {
                         self.action_sender.send(Action::PlayStream(false)).ok();
@@ -847,6 +1108,58 @@ fn centered_width_rect(area: Rect, width: u16) -> Rect {
     }
 }
 
+/// Which part of a stacked landing card (Favorites/Continue Watching/Top
+/// Movies all share this layout: a 1-row header, `row_count` item rows, and
+/// an optional trailing overflow row) a click landed on.
+enum LandingCardHit {
+    Header,
+    Item(usize),
+    Overflow,
+}
+
+/// The height a landing card occupies: header row + item rows + an overflow
+/// row if there's more content than fits. Shared by the three landing
+/// cards' own height/click-hitbox math so their layout can't quietly drift
+/// apart from each other.
+fn landing_card_content_height(row_count: u16, has_overflow: bool, area: Rect) -> u16 {
+    let overflow_row = u16::from(has_overflow);
+    (1 + row_count + overflow_row).min(area.height)
+}
+
+/// Classifies a click within a stacked landing card, using the same
+/// `card_width.clamp(20, 56)` centering the three landing-card renderers
+/// use. Returns `None` if the click landed outside the card entirely.
+fn classify_landing_card_click(
+    col: u16,
+    row: u16,
+    area: Rect,
+    row_count: u16,
+    has_overflow: bool,
+) -> Option<LandingCardHit> {
+    let card_width = area.width.clamp(20, 56);
+    let content_height = landing_card_content_height(row_count, has_overflow, area);
+    let card = Rect {
+        x: area.x + area.width.saturating_sub(card_width) / 2,
+        y: area.y,
+        width: card_width,
+        height: content_height,
+    };
+    if !card.contains(ratatui::layout::Position::new(col, row)) {
+        return None;
+    }
+
+    let rel_row = row - card.y;
+    if rel_row == 0 {
+        Some(LandingCardHit::Header)
+    } else if rel_row <= row_count {
+        Some(LandingCardHit::Item((rel_row - 1) as usize))
+    } else if has_overflow && rel_row == row_count + 1 {
+        Some(LandingCardHit::Overflow)
+    } else {
+        None
+    }
+}
+
 fn hit_test_centered_picker(
     area: Rect,
     col: u16,
@@ -867,5 +1180,74 @@ fn hit_test_centered_picker(
         }
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn card_area() -> Rect {
+        Rect {
+            x: 0,
+            y: 5,
+            width: 60,
+            height: 20,
+        }
+    }
+
+    #[test]
+    fn test_classify_landing_card_click_header_row() {
+        let area = card_area();
+        // card_width = 56 (clamped), centered in a 60-wide area -> x offset 2.
+        let hit = classify_landing_card_click(2, area.y, area, 3, false);
+        assert!(matches!(hit, Some(LandingCardHit::Header)));
+    }
+
+    #[test]
+    fn test_classify_landing_card_click_item_rows() {
+        let area = card_area();
+        let hit = classify_landing_card_click(2, area.y + 1, area, 3, false);
+        assert!(matches!(hit, Some(LandingCardHit::Item(0))));
+
+        let hit = classify_landing_card_click(2, area.y + 3, area, 3, false);
+        assert!(matches!(hit, Some(LandingCardHit::Item(2))));
+    }
+
+    #[test]
+    fn test_classify_landing_card_click_overflow_row() {
+        let area = card_area();
+        // 3 items + overflow row: overflow sits at rel_row == row_count + 1.
+        let hit = classify_landing_card_click(2, area.y + 4, area, 3, true);
+        assert!(matches!(hit, Some(LandingCardHit::Overflow)));
+    }
+
+    #[test]
+    fn test_classify_landing_card_click_no_overflow_row_when_not_present() {
+        let area = card_area();
+        // Without an overflow row, content_height caps at 1 + row_count, so
+        // the row right after the last item falls outside the card.
+        let hit = classify_landing_card_click(2, area.y + 4, area, 3, false);
+        assert!(hit.is_none());
+    }
+
+    #[test]
+    fn test_classify_landing_card_click_outside_card_bounds() {
+        let area = card_area();
+        let hit = classify_landing_card_click(area.x, area.y, area, 3, false);
+        assert!(hit.is_none(), "x=0 is left of the centered/clamped card");
+    }
+
+    #[test]
+    fn test_landing_card_content_height_caps_at_area_height() {
+        let small_area = Rect {
+            x: 0,
+            y: 0,
+            width: 60,
+            height: 2,
+        };
+        assert_eq!(landing_card_content_height(10, true, small_area), 2);
+        assert_eq!(landing_card_content_height(3, true, card_area()), 5);
+        assert_eq!(landing_card_content_height(3, false, card_area()), 4);
     }
 }

@@ -58,6 +58,23 @@ pub fn display_path() -> String {
     sanitize_path(log_file_path())
 }
 
+/// The last `max_lines` lines of the current log file, oldest first, for
+/// the in-app log viewer — so a crash or an unexpected exit doesn't require
+/// alt-tabbing out to find `logs/moviebox-tui_rCURRENT.log`. Returns an
+/// empty vec if the file doesn't exist yet or can't be read.
+pub fn read_recent_log_lines(max_lines: usize) -> Vec<String> {
+    match std::fs::read_to_string(log_file_path()) {
+        Ok(content) => tail_lines(&content, max_lines),
+        Err(_) => Vec::new(),
+    }
+}
+
+fn tail_lines(content: &str, max_lines: usize) -> Vec<String> {
+    let lines: Vec<&str> = content.lines().collect();
+    let start = lines.len().saturating_sub(max_lines);
+    lines[start..].iter().map(|s| s.to_string()).collect()
+}
+
 pub fn sanitize_path(path: impl AsRef<std::path::Path>) -> String {
     let raw = path.as_ref().to_string_lossy().into_owned();
     dirs::home_dir()
@@ -94,5 +111,27 @@ pub fn sanitize_url(raw: &str) -> String {
                 None => "[redacted]".to_string(),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_tail_lines_returns_last_n_oldest_first() {
+        let content = "line1\nline2\nline3\nline4\nline5";
+        assert_eq!(tail_lines(content, 2), vec!["line4", "line5"]);
+    }
+
+    #[test]
+    fn test_tail_lines_returns_everything_when_fewer_than_max() {
+        let content = "line1\nline2";
+        assert_eq!(tail_lines(content, 10), vec!["line1", "line2"]);
+    }
+
+    #[test]
+    fn test_tail_lines_empty_content() {
+        assert!(tail_lines("", 10).is_empty());
     }
 }
